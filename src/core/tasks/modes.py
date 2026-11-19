@@ -26,8 +26,8 @@ class ModeTask(Task):
             if not name or not isinstance(table, dict) or not required <= table.keys() <= required | {"by_count"}:
                 raise ConfigError(f"Missing or unknown fields for mode {name}")
             weight, count = table["weight"], table["count"]
-            if type(weight) not in (int, float) or not math.isfinite(weight) or weight <= 0:
-                raise ConfigError(f"Expected positive weight for mode {name}")
+            if type(weight) not in (int, float) or not math.isfinite(weight) or weight < 0:
+                raise ConfigError(f"Expected a finite nonnegative weight for mode {name}")
             if (not isinstance(count, list) or len(count) != 2 or any(type(n) is not int for n in count)
                     or not 1 <= count[0] <= count[1] <= maximum):
                 raise ConfigError(f"Invalid object count for mode {name}")
@@ -39,8 +39,8 @@ class ModeTask(Task):
             self._modes[name] = {n: GenericTask(load_mode_spec(spec, table, n)) for n in allowed}
             self._weights.append(float(weight))
         total = sum(self._weights)
-        if not math.isfinite(total):
-            raise ConfigError("Mode weights must have a finite sum")
+        if not math.isfinite(total) or total <= 0:
+            raise ConfigError("Mode weights must have a finite positive sum")
         self._weights = tuple(weight / total for weight in self._weights)
 
     @property

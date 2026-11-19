@@ -6,6 +6,7 @@ from itertools import combinations, permutations
 import re
 import unittest
 
+from core.generate.errors import ConfigError
 from core.generate.fake_env import FakeEnv
 from core.generate.fingerprint import near_key, scenario_key, spec_fp
 from core.generate.loop import make_expert_factory, make_spec_fn, run_episode
@@ -14,6 +15,7 @@ from core.generate.protocols import AttemptStatus, EpisodeSpec, Kind, StageProgr
 from core.generate.seeds import rng_for
 from core.tasks.base import CheckContext, ObjectSpec, Pose, StepState
 from core.tasks.loader import load_task
+from core.tasks.modes import ModeTask
 from core.tasks.stack_coverage import spec_cell
 from v4_support import harness as H, sandbox
 from v4_support.stubs import ListWriter
@@ -68,6 +70,21 @@ class StackModeTests(unittest.TestCase):
         alternate = replace(spec, mode="all" if spec.mode != "all" else "tower")
         for fingerprint in (scenario_key, near_key, spec_fp):
             self.assertNotEqual(fingerprint(alternate), fingerprint(spec))
+
+    def test_zero_weight_keeps_mode_available_for_replay(self):
+        raw = self.task.spec.raw
+        modes = {name: {**table, "weight": 0} for name, table in raw["modes"].items()}
+        with self.assertRaises(ConfigError):
+            ModeTask(replace(self.task.spec, raw={**raw, "modes": modes}))
+        modes["all"]["weight"] = 3
+        selected = ModeTask(replace(self.task.spec, raw={**raw, "modes": modes}))
+        sample = make_spec_fn(selected, ARM, scene=H.SCENE)
+        existing = next(spec for spec in map(self.spec, range(40)) if spec.mode == "tower")
+        self.assertEqual(selected.for_episode(existing).spec, self.task.for_episode(existing).spec)
+        cells = {spec_cell(sample(Kind.SUCCESS, i, attempt_seed(0, TASK, Kind.SUCCESS, i)))
+                 for i in range(300)}
+        self.assertEqual({cell[0] for cell in cells}, {"all"})
+        self.assertEqual(len(cells), 9)
 
     def test_cells_distinct_slots_and_role_colours(self):
         cells = set()

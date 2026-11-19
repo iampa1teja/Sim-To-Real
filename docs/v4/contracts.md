@@ -1468,15 +1468,17 @@ All 17 tasks: placements and point goals in the workspace (pushing tasks and `pr
 
 ### 17.1 Mode tables and sampling
 
-A task may define `[task.modes.<name>]` with a positive `weight`, an inclusive
+A task may define `[task.modes.<name>]` with a nonnegative `weight`, an inclusive
 `count = [lo, hi]` for its object set, and its own `roles`,
 `instruction_template.texts`, `stages`, `checks`, `expert`, `perturbations`
 and `failures`. The task's objects, sets, palette, start placement rules and
 physics apply to every mode. `by_count."<n>"` can replace the stage, check,
 expert, perturbation and failure tables for a particular count.
 
-Each attempt draws its mode from `rng_for(seed, "mode")` using the normalized
-weights in table order, before drawing from the start stream. Count is drawn
+Mode weights must have a finite positive sum. A zero weight skips that mode in
+new draws while keeping its definition available for existing episodes. Each
+attempt draws its mode from `rng_for(seed, "mode")` using the normalized weights
+in table order, before drawing from the start stream. Count is drawn
 from the allowed range with the start stream. Each role bound to the same set
 takes a distinct active slot in role order. `{<role>.color}` renders the colour
 of that role's slot. Role-free stacking draws an order of the active slots
