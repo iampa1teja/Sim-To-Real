@@ -66,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry_run", action="store_true", help="Print the plan and exit (no Isaac Sim)")
     parser.add_argument("--limit", type=int, default=0,
                         help="Replay only the first N planned episodes (0 = all); for quick checks")
+    parser.add_argument("--resume", action="store_true",
+                        help="Continue an interrupted v2 replay using the same source and options")
     parser.add_argument("--arm", default=os.environ.get("S2R_ARM", "so101"))
     parser.add_argument("--scene", default=os.environ.get("S2R_SCENE", "rpd_meeting_room"))
     parser.add_argument("--task", default=os.environ.get("S2R_TASK", "pick_place_cube"))
@@ -219,14 +221,45 @@ def print_plan(plan) -> None:
 
 def _json_args(args, *, legacy=False) -> dict:
     return {k: v for k, v in vars(args).items()
-            if isinstance(v, (str, int, float, bool, type(None)))
+            if k != "resume" and isinstance(v, (str, int, float, bool, type(None)))
             and (not legacy or k not in {"copies", "no_recolor", "camera_jitter"})}
 
 
+def _recover_v2_prefix(root, plan, parents, source_frames, source_repo_id, committed):
+    from numpy import array_equal
+    from core.datasets.frames import read_frames
+    from core.datasets.task_meta import list_sidecars, read_sidecar, write_sidecar
+    from sim.generate.dr_variants import sidecar_v2
+
+    indices = list(range(committed))
+    existing = list_sidecars(root)
+    if committed > len(plan) or existing not in (indices, indices[:-1]):
+        raise ValueError("Interrupted replay has unexpected episode indices")
+    recorded = read_frames(root) if committed else {}
+    if sorted(recorded) != indices:
+        raise ValueError("Interrupted replay frame indices differ from committed episodes")
+
+    missing = None
+    for planned in plan[:committed]:
+        index = planned.dst_index
+        expected = sidecar_v2(planned, parents[planned.src_index], source_repo_id=source_repo_id)
+        source, saved = source_frames[planned.src_index], recorded[index]
+        if source.keys() != saved.keys() or any(not array_equal(source[key], saved[key]) for key in source):
+            raise ValueError(f"Interrupted replay frames differ from the source at episode {index}")
+        if index == len(existing):
+            missing = expected
+        elif read_sidecar(root, index) != expected:
+            raise ValueError(f"Interrupted replay sidecar differs from the plan at episode {index}")
+    if missing is not None:
+        write_sidecar(root, missing)
+    return plan[committed:]
+
+
 def _main_v2(parser, args, argv):
-    from core.datasets.task_meta import list_sidecars, read_sidecar
+    from core.datasets.task_meta import list_sidecars, read_sidecar, sidecar_path
     from core.generate.config import DRConfig
     from core.tasks.base import load_task_spec
+    from core.utils.hashing import file_sha256
     from sim.generate.dr_variants import exposure_range, plan_episodes_v2, print_plan_v2, robot_color_names
 
     exclude = parse_episode_list(args.exclude_episodes)
@@ -248,8 +281,13 @@ def _main_v2(parser, args, argv):
         camera_jitter = {"position_m": position, "rotation_deg": rotation}
     config = DRConfig(copies=args.copies, terms=tuple(parse_dr_terms(args.dr)),
                       recolor=not args.no_recolor, seed=args.seed, camera_jitter=camera_jitter)
-    if Path(args.dst_root).exists():
+    destination = Path(args.dst_root)
+    pending = destination / "meta/dr_replay_pending.json"
+    resuming = destination.exists()
+    if resuming and (not args.resume or not pending.is_file()):
         raise FileExistsError(f"Destination already exists: {args.dst_root}")
+    if args.resume and destination.resolve() == Path(args.src_root).resolve():
+        raise ValueError("Replay source and destination must be different datasets")
     check_source_fps(args.src_root, args.fps)
     kept = [sidecar for sidecar in source_meta if sidecar["episode_index"] not in exclude]
 
@@ -305,6 +343,13 @@ def _main_v2(parser, args, argv):
         env = make_env(args)
         cameras = discover_sim_cameras(env)
         plan = make_plan(cameras)
+        manifest = build_manifest_v2(plan, _json_args(args), git_commit())
+        plan_record = {
+            "manifest": manifest,
+            "source_sidecars": [file_sha256(sidecar_path(args.src_root, sidecar["episode_index"])) for sidecar in kept],
+        }
+        if resuming and json.loads(pending.read_text()) != plan_record:
+            raise ValueError("Interrupted replay was started with a different plan or source")
         physical_assets = tuple(asset for variants in generation_assets(task_spec).values() for asset in variants)
         ranges = DRRanges(exposure_range(task_spec), ROBOT_COLORS, {}, {}, None)
         replayer = SceneReplayer(env.unwrapped, make_mapping(env), ranges, cameras,
@@ -313,8 +358,14 @@ def _main_v2(parser, args, argv):
                                  dataset_root=args.dst_root, fps=args.fps, device=env.unwrapped.device,
                                  cameras=cameras, extra_features=LABEL_FEATURES)
         writer.init_dataset()
+        remaining = plan
+        if resuming:
+            parents = {i: src.meta for i, src in by_index.items()}
+            remaining = _recover_v2_prefix(destination, plan, parents, frames, args.src_repo_id, writer.episode_index)
+        else:
+            write_json_atomic(pending, plan_record)
         with torch.inference_mode():
-            for planned in plan:
+            for planned in remaining:
                 src = by_index[planned.src_index]
                 payload = sidecar_v2(planned, src.meta, source_repo_id=args.src_repo_id)
                 data = frames[src.index]
@@ -337,8 +388,9 @@ def _main_v2(parser, args, argv):
                 if index != planned.dst_index:
                     raise RuntimeError(f"Saved episode {index}, planned {planned.dst_index}")
                 write_sidecar(writer.dataset_root, payload)
-        write_json_atomic(Path(args.dst_root) / "meta" / "dr_replay_manifest.json",
-                          build_manifest_v2(plan, _json_args(args), git_commit()))
+        writer.finalize()
+        write_json_atomic(destination / "meta/dr_replay_manifest.json", manifest)
+        pending.unlink()
         print(f"[INFO]: Wrote {len(plan)} episodes to {args.dst_root}")
         return 0
     finally:
@@ -358,6 +410,8 @@ def main(argv=None):
     args, _ = parser.parse_known_args(argv)
     if (Path(args.src_root) / "task_meta").is_dir():
         return _main_v2(parser, args, argv)
+    if args.resume:
+        raise ValueError("Resuming replay requires a v2 source dataset")
     if args.camera_jitter is not None:
         raise ValueError("Camera jitter requires a v2 dataset")
     apply_selection(args)

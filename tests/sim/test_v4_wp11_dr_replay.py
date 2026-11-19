@@ -47,6 +47,7 @@ from core.generate.appearance import draw_appearance, dr_copy_sidecar
 from core.generate.config import DRConfig
 from core.generate.protocols import FrameLabels
 from core.tasks.base import load_task_spec
+from sim.generate.dr_replay import _recover_v2_prefix
 from sim.generate.dr_variants import (DRRanges, build_manifest, build_manifest_v2, exposure_range, plan_episodes,
                                       plan_episodes_v2, robot_color_names, sidecar_v2)
 from v4_support import FIXTURES_DIR, REPO_ROOT, SRC_DIR, TESTS_DIR, copy_repo_folder, sandbox
@@ -243,6 +244,26 @@ class SidecarAndManifestTests(Datasets):
                                              "light_exposure": p.draw.light_exposure, "robot_color": p.draw.robot_color,
                                              "seed": p.draw.seed, "appearance_fp": p.draw.appearance_fp})
         json.dumps(m)
+
+    def test_resume_checks_frames_before_restoring_the_last_sidecar(self):
+        destination = self.box.root / "resume"
+        shutil.copytree(self.color, destination)
+        _, plan = self.plan(self.color)
+        parents = {row["episode_index"]: row for row in self.sources(self.color)}
+        frames = read_frames(self.color)
+        committed = len(parents)
+        missing = destination / "task_meta" / f"episode_{committed - 1:06d}.json"
+        missing.unlink()
+
+        last_frames = frames[committed - 1]
+        different = {**last_frames, "action": last_frames["action"] + 1}
+        with self.assertRaisesRegex(ValueError, "frames differ from the source"):
+            _recover_v2_prefix(destination, plan, parents, {**frames, committed - 1: different}, "local/src", committed)
+        self.assertFalse(missing.exists())
+
+        remaining = _recover_v2_prefix(destination, plan, parents, frames, "local/src", committed)
+        self.assertEqual(remaining, plan[committed:])
+        self.assertEqual(read_sidecar(destination, committed - 1), parents[committed - 1])
 
 
 class DryRunTests(Datasets):
