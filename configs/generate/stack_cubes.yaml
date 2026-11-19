@@ -1,0 +1,14 @@
+arm: so101
+scene: rpd_meeting_room
+tasks: [stack_cubes]
+master_seed: 0
+quotas: {success: 600, failure: 300, recovery: 300}
+shard: "0/1"
+dst_root: /data/v4-stack-cubes/all
+repo_id: "local/{task}-modes"
+fps: 30
+max_attempt_factor: 20
+cameras: true
+dr:
+  copies: 2
+  camera_jitter: {position_m: 0.01, rotation_deg: 2.0}

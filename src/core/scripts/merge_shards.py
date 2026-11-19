@@ -7,7 +7,7 @@ import sys as _sys
 
 from core.datasets.consolidate import consolidate as _consolidate
 from core.datasets.merge import (ShardSummary as _ShardSummary, apply_merge_meta as _apply_merge_meta,
-                                merge_frames as _merge_frames, plan_merge as _plan_merge)
+                                merge_frames as _merge_frames, _plan_merge)
 from core.generate.errors import GenerationError as _GenerationError
 
 
@@ -16,13 +16,15 @@ def main(argv=None):
     parser.add_argument("shards", nargs="+", type=_Path)
     parser.add_argument("--dst_root", required=True, type=_Path)
     parser.add_argument("--repo_id", required=True)
+    parser.add_argument("--independent-seeds", action="store_true",
+                        help="Allow compatible audited inputs generated with different master seeds")
     args = parser.parse_args(argv)
     writing = False
     try:
         if args.dst_root.exists():
             raise _GenerationError(f"Destination already exists: {args.dst_root}")
         shards = [_ShardSummary.from_root(root) for root in args.shards]
-        plan = _plan_merge(shards)
+        plan = _plan_merge(shards, independent_seeds=args.independent_seeds)
         writing = True
         _merge_frames(plan, shards, args.dst_root, args.repo_id)
         _apply_merge_meta(plan, shards, args.dst_root)

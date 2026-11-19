@@ -153,7 +153,7 @@ def _validate_start(spec):
     start = spec.raw.get("start", {})
     if not isinstance(start, dict):
         raise _ConfigError("task.start must be a table")
-    target_set = spec.object_sets.get(spec.roles.get("target"))
+    target_set = spec.object_sets.get(spec.mode_object_set or spec.roles.get("target"))
     role_counts = _Counter(spec.roles.values())
     for name, obj_set in spec.object_sets.items():
         if role_counts[name] > obj_set.count_max:
@@ -418,14 +418,14 @@ def sample_start(task_spec, rng, *, reach_fn=None, home_q=None, joint_limits=Non
                  instruction_rng=None, joint_names=None, arm_joints=None, workspace=None, tcp_fn=None):
     """Draw a deterministic episode start."""
     start = task_spec.raw.get("start", {})
-    target_set = task_spec.object_sets.get(task_spec.roles.get("target"))
+    target_set = task_spec.object_sets.get(task_spec.mode_object_set or task_spec.roles.get("target"))
     active = set(task_spec.objects)
     colors = {name: None for name in task_spec.objects}
     available_slots = {name: list(obj_set.slot_names()) for name, obj_set in task_spec.object_sets.items()}
     if target_set is not None:
         lo, hi = start.get("count", (target_set.count_max, target_set.count_max))
         allowed = [count for count in range(lo, hi + 1) if count not in task_spec.holdout.counts]
-        count = allowed[rng.integers(len(allowed))]
+        count = allowed[0] if task_spec.mode_object_set and len(allowed) == 1 else allowed[rng.integers(len(allowed))]
         target_color, distractors = None, [None] * (count - 1)
         if task_spec.palette:
             palette = [color for color in task_spec.palette if color not in task_spec.holdout.colors]
@@ -448,7 +448,7 @@ def sample_start(task_spec, rng, *, reach_fn=None, home_q=None, joint_limits=Non
             slots = available_slots[name]
             roles[role] = slots.pop(int(rng.integers(len(slots))))
     if target_set is not None:
-        target_slot = roles["target"]
+        target_slot = roles.get("target", chosen[0])
         colors[target_slot] = target_color
         for name, color in zip((slot for slot in chosen if slot != target_slot), distractors):
             colors[name] = color
@@ -511,6 +511,8 @@ def sample_start(task_spec, rng, *, reach_fn=None, home_q=None, joint_limits=Non
                         max_tries=max_tries, joint_names=joint_names, joint_limits=joint_limits, arm_joints=arm_joints,
                         workspace=workspace, poses=poses, roles=roles)
             for name, entry in start.get("goal", {}).items()}
+    if task_spec.mode_object_set and not roles:
+        goal["stack_order"] = tuple(chosen)
     q = _initial_q(start, rng, poses, home_q, joint_limits, joint_names, arm_joints, tcp_fn, max_tries)
     held = _object_ref(start["held"], roles) if "held" in start else None
     instruction = task_spec.instruction

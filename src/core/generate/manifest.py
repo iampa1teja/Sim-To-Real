@@ -15,6 +15,7 @@ from core.generate.plan import KINDS as _KINDS
 from core.generate.protocols import Kind as _Kind, AttemptStatus as _AttemptStatus
 from core.generate.protocols import RejectionReason as _RejectionReason, SkipReason as _SkipReason
 from core.utils.hashing import canonical_json as _canonical_json
+from core.tasks.stack_coverage import sidecar_cell as _sidecar_cell
 
 _FP_NAMES = ("scenario_key", "spec_fp", "traj_fp", "appearance_fp", "episode_fp")
 
@@ -67,6 +68,8 @@ class ManifestLine:
     perturbation: str | None
     num_frames: int | None
     wall_s: float = 0.0
+    mode: str | None = None
+    cell: tuple | None = None
 
     def __post_init__(self):
         try:
@@ -81,6 +84,13 @@ class ManifestLine:
             _shard(self.shard)
             object.__setattr__(self, "shard", tuple(self.shard))
             _text(self.task, nonempty=True)
+            _text(self.mode, nullable=True, nonempty=True)
+            if self.cell is not None:
+                cell = tuple(self.cell)
+                _require(len(cell) >= 4 and self.mode is not None and cell[0] == self.mode and type(cell[1]) is int
+                         and 2 <= cell[1] <= 3 and all(type(color) is str and color for color in cell[2:]),
+                         "Invalid manifest coverage cell")
+                object.__setattr__(self, "cell", cell)
             _integer(self.attempt_index)
             _integer(self.seed, maximum=2**64 - 1)
             for name in _FP_NAMES:
@@ -116,30 +126,35 @@ class ManifestLine:
         result = {"v": 1}
         for field in _fields(self):
             value = getattr(self, field.name)
+            if field.name in ("mode", "cell") and value is None:
+                continue
             if field.name in ("kind", "status", "reason") and value is not None:
                 value = value.value
-            elif field.name == "shard":
+            elif field.name in ("shard", "cell"):
                 value = list(value)
             result[field.name] = value
         return result
 
     @classmethod
     def from_json(cls, d):
-        _keys(d, {"v", *(field.name for field in _fields(cls))})
+        required = {"v", *(field.name for field in _fields(cls))} - {"mode", "cell"}
+        _require(isinstance(d, _Mapping) and required <= d.keys() <= required | {"mode", "cell"},
+                 "Unknown or missing schema keys")
         _require(type(d["v"]) is int and d["v"] == 1, "Expected manifest v=1")
         return cls(**{key: value for key, value in d.items() if key != "v"})
 
     @classmethod
-    def from_result(cls, result, *, shard, perturbation=None, wall_s=0.0):
+    def from_result(cls, result, *, shard, perturbation=None, wall_s=0.0, mode=None, cell=None):
         fp = result.fingerprints
         return cls(result.task, result.kind, result.attempt_index, result.seed, shard, result.status, result.reason,
                    result.episode_index, *(getattr(fp, name) for name in _FP_NAMES), result.success,
                    result.failure_mode, result.furthest_stage, perturbation,
-                   None if result.status is _AttemptStatus.SKIPPED else result.num_frames, wall_s)
+                   None if result.status is _AttemptStatus.SKIPPED else result.num_frames, wall_s, mode, cell)
 
 
-def _key(line):
-    return line.task, line.kind, line.attempt_index
+def _attempt_key(line, independent_seeds=False):
+    key = line.task, line.kind, line.attempt_index
+    return (*key, line.seed) if independent_seeds else key
 
 
 class Manifest:
@@ -149,6 +164,7 @@ class Manifest:
     def _scan(self):
         if not self.path.exists():
             return [], 0
+        independent_seeds = bool(_read_generation_sources(self.path.parent.parent))
         data = self.path.read_bytes()
         complete = data.split(b"\n")[:-1]
         result, seen, offset = [], set(), 0
@@ -160,8 +176,9 @@ class Manifest:
                     break
                 raise _SchemaError("Invalid non-final manifest line") from exc
             line = ManifestLine.from_json(payload)
-            _require(_key(line) not in seen, "Duplicate attempt in manifest")
-            seen.add(_key(line))
+            key = _attempt_key(line, independent_seeds)
+            _require(key not in seen, "Duplicate attempt in manifest")
+            seen.add(key)
             result.append(line)
             offset += len(raw) + 1
         return result, offset
@@ -176,9 +193,11 @@ class Manifest:
                 _os.fsync(stream.fileno())
 
     def append(self, line):
+        if _sources_path(self.path.parent.parent).exists():
+            raise _ResumeError("A merged generation manifest is read-only")
         line = ManifestLine.from_json(line.to_json() if isinstance(line, ManifestLine) else line)
         lines, offset = self._scan()
-        _require(all(_key(line) != _key(old) for old in lines), "Duplicate attempt in manifest")
+        _require(all(_attempt_key(line) != _attempt_key(old) for old in lines), "Duplicate attempt in manifest")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._truncate_tail(offset)
         with self.path.open("ab") as stream:
@@ -201,6 +220,8 @@ class ReconcileResult:
 
 
 def reconcile(root, writer, manifest) -> ReconcileResult:
+    if _sources_path(root).exists():
+        raise _ResumeError("Cannot resume a merged generation")
     lines, offset = manifest._scan()
     accepted = [line for line in lines if line.status is _AttemptStatus.ACCEPTED]
     count, recorded = writer.episode_count(), len(accepted)
@@ -222,8 +243,9 @@ def reconcile(root, writer, manifest) -> ReconcileResult:
                                     _AttemptStatus.ACCEPTED, None, count - 1, *(fp[name] for name in _FP_NAMES),
                                     payload["success"], payload["failure_mode"], payload["furthest_stage"],
                                     payload["perturbation"]["type"] if payload["perturbation"] is not None else None,
-                                    payload["num_frames"], 0.0)
-            if any(_key(line) == _key(rebuilt) for line in lines):
+                                    payload["num_frames"], 0.0, payload.get("mode"),
+                                    _sidecar_cell(payload) if payload["task"] == "stack_cubes" else None)
+            if any(_attempt_key(line) == _attempt_key(rebuilt) for line in lines):
                 raise ValueError("Rebuilt attempt is already recorded")
         except (ValueError, TypeError, KeyError, OSError) as exc:
             raise _ResumeError(f"Cannot rebuild manifest line: {exc}") from exc
@@ -253,10 +275,13 @@ def _plain(value):
 
 def _validate_plan(plan):
     try:
-        _keys(plan, _PLAN_KEYS)
+        _require(isinstance(plan, _Mapping) and _PLAN_KEYS <= plan.keys() <= _PLAN_KEYS | {"task_mode_structure_sha256"},
+                 "Unknown or missing schema keys")
         _require(type(plan["v"]) is int and plan["v"] == 1, "Expected plan v=1")
         for key in ("config_sha256", "task_toml_sha256"):
             _digest(plan[key])
+        if "task_mode_structure_sha256" in plan:
+            _digest(plan["task_mode_structure_sha256"])
         _require(isinstance(plan["config"], _Mapping), "config must be a mapping")
         _canonical_json(_plain(plan["config"]))
         _integer(plan["master_seed"], maximum=2**64 - 1)
@@ -287,6 +312,24 @@ def _plan_path(root):
     return _Path(root) / "meta" / "generation_plan.json"
 
 
+def _sources_path(root):
+    return _Path(root) / "meta" / "generation_sources.json"
+
+
+def _read_generation_sources(root):
+    path = _sources_path(root)
+    if not path.exists():
+        return ()
+    try:
+        plans = _json.loads(path.read_text())
+    except (ValueError, UnicodeError) as exc:
+        raise _SchemaError(f"Invalid JSON in {path}") from exc
+    _require(type(plans) is list and bool(plans), "Expected nonempty generation sources")
+    for plan in plans:
+        _validate_plan(plan)
+    return tuple(plans)
+
+
 def read_plan_json(root) -> dict:
     path = _plan_path(root)
     try:
@@ -298,6 +341,8 @@ def read_plan_json(root) -> dict:
 
 
 def write_plan_json(root, plan) -> dict:
+    if _sources_path(root).exists():
+        raise _ResumeError("Cannot resume a merged generation")
     _validate_plan(plan)
     plain = _json.loads(_canonical_json(_plain(plan)))
     path = _plan_path(root)

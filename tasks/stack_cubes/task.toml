@@ -1,0 +1,792 @@
+[task]
+name = "stack_cubes"
+instruction = "Stack the cubes"
+default_variant = "teleop"
+
+[task.variants]
+teleop = "env_cfg:apply_teleop"
+generate = "env_cfg:apply_generate"
+
+[task.object_sets.cubes]
+prefix = "cube"
+count_max = 3
+size = [0.02, 0.02, 0.02]
+size_variants = [[0.018, 0.018, 0.018], [0.02, 0.02, 0.02], [0.022, 0.022, 0.022], [0.025, 0.025, 0.025]]
+mass = 0.008
+
+[task.palette]
+red = [0.8, 0.05, 0.05]
+blue = [0.05, 0.1, 0.8]
+yellow = [0.9, 0.8, 0.05]
+
+[task.start]
+table_z_m = 0.0
+initial_q = { around = "home", spread = 0.06 }
+min_separation_m = 0.06
+clearance_m = 0.01
+distinct_colors = true
+
+[task.start.place.cubes]
+region = { workspace_inset_m = 0.048 }
+yaw_deg = [15.0, 55.0]
+
+[task.physics.cubes]
+mass_kg = [0.005, 0.009]
+static_friction = [0.89, 1.0]
+dynamic_friction = [0.87, 0.9]
+
+[task.modes.pair]
+weight = 4
+count = [2, 3]
+
+[task.modes.pair.roles]
+target = "cubes"
+base = "cubes"
+
+[task.modes.pair.instruction_template]
+texts = [
+    "Stack the {target.color} cube on the {base.color} cube",
+    "Put the {target.color} cube on top of the {base.color} cube",
+    "Place the {target.color} cube onto the {base.color} cube",
+]
+
+[task.modes.pair.stages]
+order = [
+    "reached",
+    "grasped",
+    "lifted",
+    "over_base",
+    "stacked",
+    "success",
+]
+hold_grace_steps = 10
+latch_checks = [
+    "wrong_lift",
+]
+
+[task.modes.pair.stages.hold_until]
+grasped = "stacked"
+lifted = "stacked"
+over_base = "stacked"
+stacked = "success"
+
+[task.modes.pair.checks.reached]
+check = "ee_near"
+object = "@target"
+tol_m = 0.02
+
+[task.modes.pair.checks.holding]
+check = "held"
+object = "@target"
+
+[task.modes.pair.checks.grasped]
+check = "all"
+of = [
+    "holding",
+]
+
+[task.modes.pair.checks.raised]
+check = "object_lifted"
+object = "@target"
+min_lift_m = 0.01
+
+[task.modes.pair.checks.lifted]
+check = "all"
+of = [
+    "holding",
+    "raised",
+]
+
+[task.modes.pair.checks.above_base]
+check = "ee_near"
+object = "@base"
+xy_only = true
+tol_m = 0.024
+
+[task.modes.pair.checks.over_base]
+check = "all"
+of = [
+    "holding",
+    "above_base",
+]
+
+[task.modes.pair.checks.on_base]
+check = "object_on_object"
+object = "@target"
+base = "@base"
+xy_tol_m = 0.009
+
+[task.modes.pair.checks.released]
+check = "held"
+object = "@target"
+negate = true
+
+[task.modes.pair.checks.stacked]
+check = "all"
+of = [
+    "on_base",
+    "released",
+]
+
+[task.modes.pair.checks.ee_clear]
+check = "ee_near"
+object = "@target"
+tol_m = 0.04
+negate = true
+
+[task.modes.pair.checks.success]
+check = "all"
+of = [
+    "stacked",
+    "ee_clear",
+    "other_cubes_stayed",
+]
+
+[task.modes.pair.checks.wrong_object_stacked]
+check = "wrong_object_stacked"
+set = "cubes"
+object = "@target"
+base = "@base"
+xy_tol_m = 0.009
+
+[task.modes.pair.checks.other_cubes_stayed]
+check = "objects_unchanged"
+exclude = [
+    "@target",
+    "@base",
+]
+
+[task.modes.pair.checks.stalled]
+check = "signal"
+name = "stalled"
+
+[task.modes.pair.checks.wrong_lift]
+check = "unexpected_lift"
+exclude = [
+    "@target",
+]
+
+[task.modes.pair.expert]
+align_held = true
+align_held_height = true
+speed_scale = { range = [0.6, 0.7] }
+max_steps = 1120
+steps = [
+    { skill = "set_gripper", gap_m = "open", max_gap_m = 0.05 },
+    { skill = "approach", target = "@target", offset_m = [0, 0, { range = [0.045, 0.055] }], stage = "reached" },
+    { skill = "grasp", target = "@target", z_offset_m = { range = [0.003, 0.006] }, dwell_steps = 12, stage = "grasped" },
+    { skill = "lift", height_m = { range = [0.043, 0.05] }, stage = "lifted" },
+    { skill = "transport", target = "@base", height_m = { range = [0.043, 0.049] }, stage = "over_base" },
+    { skill = "place", target = "@base", clearance_m = 0.0025 },
+    { skill = "release", gap_m = "open", max_gap_m = 0.05, dwell_steps = { range = [6, 14] }, stage = "stacked" },
+    { skill = "retreat", dz_m = { range = [0.05, 0.058] } },
+    { skill = "wait", steps = 30, stage = "success" },
+]
+
+[task.modes.pair.perturbations]
+failure = [
+    { type = "grasp_offset", xy_m = [0.008, 0.02] },
+    { type = "object_drop", stages = ["lifted"], delay_steps = [23, 31], xy_jitter_m = [0.0, 0.02] },
+    { type = "place_offset", xy_m = [0.02, 0.04] },
+    { type = "wrong_target" },
+    { type = "stall", stages = ["lifted"], steps = [90, 126] },
+    { type = "object_shift", stages = ["stacked"], phase = "retreat", object = "@target", xy_m = [0.026, 0.035] },
+]
+recovery = [
+    { type = "object_drop", stages = ["lifted"], xy_jitter_m = [0.0, 0.02] },
+    { type = "place_offset", xy_m = [0.018, 0.022] },
+    { type = "container_shift", object = "@base", stages = ["over_base"], xy_m = [0.037, 0.049] },
+    { type = "grasp_offset", xy_m = [0.008, 0.02] },
+]
+
+[task.modes.pair.failures]
+rules = [
+    { name = "stall", if = ["stalled"] },
+    { name = "wrong_object_stacked", if = ["wrong_object_stacked"] },
+    { name = "wrong_object_stacked", if = ["wrong_lift"] },
+    { name = "tower_knocked_over", if = ["stacked"], unless = ["on_base"] },
+    { name = "missed_grasp", unless = ["grasped"] },
+    { name = "drop_during_transport", unless = ["over_base"] },
+    { name = "slide_off" },
+]
+
+[task.modes.tower]
+weight = 2
+count = [3, 3]
+
+[task.modes.tower.roles]
+bottom = "cubes"
+middle = "cubes"
+top = "cubes"
+
+[task.modes.tower.instruction_template]
+texts = [
+    "Stack the {middle.color} cube on the {bottom.color} cube, then the {top.color} cube on top",
+    "Build a tower with {bottom.color} at the bottom, {middle.color} in the middle and {top.color} on top",
+    "Stack these cubes from bottom to top in this order: {bottom.color}, {middle.color}, {top.color}",
+]
+
+[task.modes.tower.stages]
+order = [
+    "reached_1",
+    "grasped_1",
+    "stacked_1",
+    "reached_2",
+    "grasped_2",
+    "stacked_2",
+    "success",
+]
+hold_grace_steps = 10
+latch_checks = [
+    "wrong_lift",
+    "over_1",
+    "over_2",
+]
+
+[task.modes.tower.stages.hold_until]
+grasped_1 = "stacked_1"
+stacked_1 = "success"
+grasped_2 = "stacked_2"
+stacked_2 = "success"
+
+[task.modes.tower.checks.reached_1]
+check = "ee_near"
+object = "@middle"
+tol_m = 0.022
+
+[task.modes.tower.checks.grasped_1]
+check = "held"
+object = "@middle"
+gap_high_m = 0.006
+
+[task.modes.tower.checks.stacked_1]
+check = "tower"
+objects = [
+    "@bottom",
+    "@middle",
+]
+
+[task.modes.tower.checks.on_1]
+check = "object_on_object"
+object = "@middle"
+base = "@bottom"
+xy_tol_m = 0.009
+
+[task.modes.tower.checks.above_1]
+check = "ee_near"
+object = "@bottom"
+xy_only = true
+tol_m = 0.024
+
+[task.modes.tower.checks.over_1]
+check = "all"
+of = [
+    "grasped_1",
+    "above_1",
+]
+
+[task.modes.tower.checks.reached_2]
+check = "ee_near"
+object = "@top"
+tol_m = 0.022
+
+[task.modes.tower.checks.grasped_2]
+check = "held"
+object = "@top"
+gap_high_m = 0.006
+
+[task.modes.tower.checks.stacked_2]
+check = "tower"
+objects = [
+    "@bottom",
+    "@middle",
+    "@top",
+]
+
+[task.modes.tower.checks.on_2]
+check = "object_on_object"
+object = "@top"
+base = "@middle"
+xy_tol_m = 0.009
+
+[task.modes.tower.checks.above_2]
+check = "ee_near"
+object = "@middle"
+xy_only = true
+tol_m = 0.024
+
+[task.modes.tower.checks.over_2]
+check = "all"
+of = [
+    "grasped_2",
+    "above_2",
+]
+
+[task.modes.tower.checks.cleared]
+check = "ee_near"
+object = "@top"
+tol_m = 0.036
+negate = true
+
+[task.modes.tower.checks.whole_tower]
+check = "tower"
+objects = [
+    "@bottom",
+    "@middle",
+    "@top",
+]
+
+[task.modes.tower.checks.success]
+check = "all"
+of = [
+    "whole_tower",
+    "cleared",
+]
+
+[task.modes.tower.checks.holding]
+check = "any"
+of = [
+    "grasped_1",
+    "grasped_2",
+]
+
+[task.modes.tower.checks.stalled]
+check = "signal"
+name = "stalled"
+
+[task.modes.tower.checks.first_transport]
+check = "signal"
+name = "phase:transport_1"
+
+[task.modes.tower.checks.unexpected_first_pick]
+check = "unexpected_lift"
+exclude = [
+    "@middle",
+]
+
+[task.modes.tower.checks.wrong_lift]
+check = "all"
+of = [
+    "first_transport",
+    "unexpected_first_pick",
+]
+
+[task.modes.tower.checks.still_stacked_1]
+check = "tower"
+objects = [
+    "@bottom",
+    "@middle",
+]
+
+[task.modes.tower.checks.tower_any_order]
+check = "tower"
+objects = "all"
+order = "any"
+
+[task.modes.tower.expert]
+align_held = true
+speed_scale = { range = [0.6, 0.7] }
+max_steps = 1650
+steps = [
+    { skill = "set_gripper", gap_m = "open", max_gap_m = 0.05 },
+    { skill = "approach", target = "@middle", offset_m = [0, 0, { range = [0.045, 0.055] }], stage = "reached_1", name = "approach_1" },
+    { skill = "grasp", target = "@middle", z_offset_m = { range = [0.0012, 0.0019] }, dwell_steps = 12, stage = "grasped_1", name = "grasp_1" },
+    { skill = "lift", height_m = { range = [0.043, 0.05] }, name = "lift_1" },
+    { skill = "transport", target = "@bottom", height_m = { range = [0.043, 0.049] }, name = "transport_1" },
+    { skill = "place", target = "@bottom", clearance_m = 0.0025, name = "place_1" },
+    { skill = "release", gap_m = "open", max_gap_m = 0.05, dwell_steps = { range = [8, 16] }, stage = "stacked_1", name = "release_1" },
+    { skill = "retreat", dz_m = { range = [0.05, 0.058] }, name = "retreat_1" },
+    { skill = "approach", target = "@top", offset_m = [0, 0, { range = [0.045, 0.055] }], stage = "reached_2", name = "approach_2" },
+    { skill = "grasp", target = "@top", z_offset_m = { range = [0.0012, 0.0019] }, dwell_steps = 12, stage = "grasped_2", name = "grasp_2" },
+    { skill = "lift", height_m = { range = [0.043, 0.05] }, name = "lift_2" },
+    { skill = "transport", target = "@middle", height_m = { range = [0.043, 0.049] }, name = "transport_2" },
+    { skill = "place", target = "@middle", clearance_m = 0.004, name = "place_2" },
+    { skill = "release", gap_m = "open", max_gap_m = 0.05, dwell_steps = { range = [6, 14] }, stage = "stacked_2", name = "release_2" },
+    { skill = "retreat", dz_m = { range = [0.05, 0.058] }, name = "retreat_2" },
+    { skill = "wait", steps = 30, stage = "success" },
+]
+
+[task.modes.tower.perturbations]
+failure = [
+    { type = "grasp_offset", xy_m = [0.015, 0.023] },
+    { type = "object_drop", stages = ["grasped_1"], phase = "transport_1", object = "@middle", delay_steps = [8, 12], xy_jitter_m = [0.004, 0.015] },
+    { type = "place_offset", xy_m = [0.028, 0.04] },
+    { type = "wrong_target", object = "@middle" },
+    { type = "stall", stages = ["grasped_1"], steps = [90, 126] },
+    { type = "object_shift", stages = ["stacked_1"], phase = "place_2", object = "@middle", xy_m = [0.028, 0.038] },
+    { type = "wrong_target", swap = ["middle", "top"] },
+]
+recovery = [
+    { type = "object_drop", stages = ["grasped_1"], phase = "transport_1", object = "@middle", xy_jitter_m = [0.002, 0.01] },
+    { type = "place_offset", xy_m = [0.018, 0.022] },
+    { type = "container_shift", stages = ["grasped_1"], phase = "place_1", object = "@bottom", xy_m = [0.03, 0.04] },
+    { type = "grasp_offset", xy_m = [0.01, 0.017] },
+    { type = "object_shift", stages = ["stacked_1"], phase = "place_2", object = "@middle", xy_m = [0.028, 0.038] },
+]
+
+[task.modes.tower.failures]
+rules = [
+    { name = "stall", if = ["stalled"] },
+    { name = "wrong_order", if = ["tower_any_order"], unless = ["whole_tower"] },
+    { name = "wrong_object_stacked", if = ["wrong_lift"] },
+    { name = "tower_knocked_over", if = ["stacked_1"], unless = ["still_stacked_1"] },
+    { name = "missed_grasp", unless = ["grasped_1"] },
+    { name = "drop_during_transport", unless = ["over_1"] },
+    { name = "missed_grasp", if = ["stacked_1"], unless = ["grasped_2"] },
+    { name = "drop_during_transport", if = ["stacked_1"], unless = ["over_2"] },
+    { name = "slide_off" },
+]
+
+[task.modes.all]
+weight = 3
+count = [2, 3]
+
+[task.modes.all.roles]
+
+[task.modes.all.instruction_template]
+texts = [
+    "Stack all the cubes",
+    "Stack the cubes on top of each other",
+    "Put all the cubes in one stack",
+]
+
+[task.modes.all.stages]
+order = [
+    "reached_1",
+    "grasped_1",
+    "stacked_1",
+    "reached_2",
+    "grasped_2",
+    "stacked_2",
+    "success",
+]
+hold_grace_steps = 10
+latch_checks = [
+    "wrong_lift",
+    "over_1",
+    "over_2",
+]
+
+[task.modes.all.stages.hold_until]
+grasped_1 = "stacked_1"
+stacked_1 = "success"
+grasped_2 = "stacked_2"
+stacked_2 = "success"
+
+[task.modes.all.checks.reached_1]
+check = "ee_near"
+object = "@goal.stack_order.1"
+tol_m = 0.022
+
+[task.modes.all.checks.grasped_1]
+check = "held"
+object = "@goal.stack_order.1"
+gap_high_m = 0.006
+
+[task.modes.all.checks.stacked_1]
+check = "tower"
+objects = [
+    "@goal.stack_order.0",
+    "@goal.stack_order.1",
+]
+
+[task.modes.all.checks.on_1]
+check = "object_on_object"
+object = "@goal.stack_order.1"
+base = "@goal.stack_order.0"
+xy_tol_m = 0.009
+
+[task.modes.all.checks.above_1]
+check = "ee_near"
+object = "@goal.stack_order.0"
+xy_only = true
+tol_m = 0.024
+
+[task.modes.all.checks.over_1]
+check = "all"
+of = [
+    "grasped_1",
+    "above_1",
+]
+
+[task.modes.all.checks.reached_2]
+check = "ee_near"
+object = "@goal.stack_order.2"
+tol_m = 0.022
+
+[task.modes.all.checks.grasped_2]
+check = "held"
+object = "@goal.stack_order.2"
+gap_high_m = 0.006
+
+[task.modes.all.checks.stacked_2]
+check = "tower"
+objects = [
+    "@goal.stack_order.0",
+    "@goal.stack_order.1",
+    "@goal.stack_order.2",
+]
+
+[task.modes.all.checks.on_2]
+check = "object_on_object"
+object = "@goal.stack_order.2"
+base = "@goal.stack_order.1"
+xy_tol_m = 0.009
+
+[task.modes.all.checks.above_2]
+check = "ee_near"
+object = "@goal.stack_order.1"
+xy_only = true
+tol_m = 0.024
+
+[task.modes.all.checks.over_2]
+check = "all"
+of = [
+    "grasped_2",
+    "above_2",
+]
+
+[task.modes.all.checks.cleared]
+check = "ee_near"
+object = "@goal.stack_order.2"
+tol_m = 0.036
+negate = true
+
+[task.modes.all.checks.whole_tower]
+check = "tower"
+objects = "all"
+order = "any"
+
+[task.modes.all.checks.success]
+check = "all"
+of = [
+    "whole_tower",
+    "cleared",
+]
+
+[task.modes.all.checks.holding]
+check = "any"
+of = [
+    "grasped_1",
+    "grasped_2",
+]
+
+[task.modes.all.checks.stalled]
+check = "signal"
+name = "stalled"
+
+[task.modes.all.checks.first_transport]
+check = "signal"
+name = "phase:transport_1"
+
+[task.modes.all.checks.unexpected_first_pick]
+check = "unexpected_lift"
+exclude = [
+    "@goal.stack_order.1",
+]
+
+[task.modes.all.checks.wrong_lift]
+check = "all"
+of = [
+    "first_transport",
+    "unexpected_first_pick",
+]
+
+[task.modes.all.checks.still_stacked_1]
+check = "tower"
+objects = [
+    "@goal.stack_order.0",
+    "@goal.stack_order.1",
+]
+
+[task.modes.all.expert]
+align_held = true
+speed_scale = { range = [0.6, 0.7] }
+max_steps = 1650
+steps = [
+    { skill = "set_gripper", gap_m = "open", max_gap_m = 0.05 },
+    { skill = "approach", target = "@goal.stack_order.1", offset_m = [0, 0, { range = [0.045, 0.055] }], stage = "reached_1", name = "approach_1" },
+    { skill = "grasp", target = "@goal.stack_order.1", z_offset_m = { range = [0.0012, 0.0019] }, dwell_steps = 12, stage = "grasped_1", name = "grasp_1" },
+    { skill = "lift", height_m = { range = [0.043, 0.05] }, name = "lift_1" },
+    { skill = "transport", target = "@goal.stack_order.0", height_m = { range = [0.043, 0.049] }, name = "transport_1" },
+    { skill = "place", target = "@goal.stack_order.0", clearance_m = 0.0025, name = "place_1" },
+    { skill = "release", gap_m = "open", max_gap_m = 0.05, dwell_steps = { range = [8, 16] }, stage = "stacked_1", name = "release_1" },
+    { skill = "retreat", dz_m = { range = [0.05, 0.058] }, name = "retreat_1" },
+    { skill = "approach", target = "@goal.stack_order.2", offset_m = [0, 0, { range = [0.045, 0.055] }], stage = "reached_2", name = "approach_2" },
+    { skill = "grasp", target = "@goal.stack_order.2", z_offset_m = { range = [0.0012, 0.0019] }, dwell_steps = 12, stage = "grasped_2", name = "grasp_2" },
+    { skill = "lift", height_m = { range = [0.043, 0.05] }, name = "lift_2" },
+    { skill = "transport", target = "@goal.stack_order.1", height_m = { range = [0.043, 0.049] }, name = "transport_2" },
+    { skill = "place", target = "@goal.stack_order.1", clearance_m = 0.004, name = "place_2" },
+    { skill = "release", gap_m = "open", max_gap_m = 0.05, dwell_steps = { range = [6, 14] }, stage = "stacked_2", name = "release_2" },
+    { skill = "retreat", dz_m = { range = [0.05, 0.058] }, name = "retreat_2" },
+    { skill = "wait", steps = 30, stage = "success" },
+]
+
+[task.modes.all.perturbations]
+failure = [
+    { type = "grasp_offset", xy_m = [0.015, 0.023] },
+    { type = "object_drop", stages = ["grasped_1"], phase = "transport_1", object = "@goal.stack_order.1", delay_steps = [8, 12], xy_jitter_m = [0.004, 0.015] },
+    { type = "place_offset", xy_m = [0.028, 0.04] },
+    { type = "wrong_target", object = "@goal.stack_order.1" },
+    { type = "stall", stages = ["grasped_1"], steps = [90, 126] },
+    { type = "object_shift", stages = ["stacked_1"], phase = "place_2", object = "@goal.stack_order.1", xy_m = [0.028, 0.038] },
+]
+recovery = [
+    { type = "object_drop", stages = ["grasped_1"], phase = "transport_1", object = "@goal.stack_order.1", xy_jitter_m = [0.002, 0.01] },
+    { type = "place_offset", xy_m = [0.018, 0.022] },
+    { type = "container_shift", stages = ["grasped_1"], phase = "place_1", object = "@goal.stack_order.0", xy_m = [0.03, 0.04] },
+    { type = "grasp_offset", xy_m = [0.01, 0.017] },
+    { type = "object_shift", stages = ["stacked_1"], phase = "place_2", object = "@goal.stack_order.1", xy_m = [0.028, 0.038] },
+]
+
+[task.modes.all.failures]
+rules = [
+    { name = "stall", if = ["stalled"] },
+    { name = "wrong_object_stacked", if = ["wrong_lift"] },
+    { name = "tower_knocked_over", if = ["stacked_1"], unless = ["still_stacked_1"] },
+    { name = "missed_grasp", unless = ["grasped_1"] },
+    { name = "drop_during_transport", unless = ["over_1"] },
+    { name = "missed_grasp", if = ["stacked_1"], unless = ["grasped_2"] },
+    { name = "drop_during_transport", if = ["stacked_1"], unless = ["over_2"] },
+    { name = "slide_off" },
+]
+
+[task.modes.all.by_count."2".stages]
+order = [
+    "reached_1",
+    "grasped_1",
+    "stacked_1",
+    "success",
+]
+hold_grace_steps = 10
+latch_checks = [
+    "wrong_lift",
+    "over_1",
+]
+
+[task.modes.all.by_count."2".stages.hold_until]
+grasped_1 = "stacked_1"
+stacked_1 = "success"
+
+[task.modes.all.by_count."2".checks.reached_1]
+check = "ee_near"
+object = "@goal.stack_order.1"
+tol_m = 0.022
+
+[task.modes.all.by_count."2".checks.grasped_1]
+check = "held"
+object = "@goal.stack_order.1"
+gap_high_m = 0.006
+
+[task.modes.all.by_count."2".checks.stacked_1]
+check = "tower"
+objects = [
+    "@goal.stack_order.0",
+    "@goal.stack_order.1",
+]
+
+[task.modes.all.by_count."2".checks.on_1]
+check = "object_on_object"
+object = "@goal.stack_order.1"
+base = "@goal.stack_order.0"
+xy_tol_m = 0.009
+
+[task.modes.all.by_count."2".checks.above_1]
+check = "ee_near"
+object = "@goal.stack_order.0"
+xy_only = true
+tol_m = 0.024
+
+[task.modes.all.by_count."2".checks.over_1]
+check = "all"
+of = [
+    "grasped_1",
+    "above_1",
+]
+
+[task.modes.all.by_count."2".checks.cleared]
+check = "ee_near"
+object = "@goal.stack_order.1"
+tol_m = 0.036
+negate = true
+
+[task.modes.all.by_count."2".checks.whole_tower]
+check = "tower"
+objects = "all"
+order = "any"
+
+[task.modes.all.by_count."2".checks.success]
+check = "all"
+of = [
+    "whole_tower",
+    "cleared",
+]
+
+[task.modes.all.by_count."2".checks.holding]
+check = "any"
+of = [
+    "grasped_1",
+]
+
+[task.modes.all.by_count."2".checks.stalled]
+check = "signal"
+name = "stalled"
+
+[task.modes.all.by_count."2".checks.first_transport]
+check = "signal"
+name = "phase:transport_1"
+
+[task.modes.all.by_count."2".checks.unexpected_first_pick]
+check = "unexpected_lift"
+exclude = [
+    "@goal.stack_order.1",
+]
+
+[task.modes.all.by_count."2".checks.wrong_lift]
+check = "all"
+of = [
+    "first_transport",
+    "unexpected_first_pick",
+]
+
+[task.modes.all.by_count."2".expert]
+align_held = true
+speed_scale = { range = [0.6, 0.7] }
+max_steps = 1120
+steps = [
+    { skill = "set_gripper", gap_m = "open", max_gap_m = 0.05 },
+    { skill = "approach", target = "@goal.stack_order.1", offset_m = [0, 0, { range = [0.045, 0.055] }], stage = "reached_1", name = "approach_1" },
+    { skill = "grasp", target = "@goal.stack_order.1", z_offset_m = { range = [0.0012, 0.0019] }, dwell_steps = 12, stage = "grasped_1", name = "grasp_1" },
+    { skill = "lift", height_m = { range = [0.043, 0.05] }, name = "lift_1" },
+    { skill = "transport", target = "@goal.stack_order.0", height_m = { range = [0.043, 0.049] }, name = "transport_1" },
+    { skill = "place", target = "@goal.stack_order.0", clearance_m = 0.0025, name = "place_1" },
+    { skill = "release", gap_m = "open", max_gap_m = 0.05, dwell_steps = { range = [8, 16] }, stage = "stacked_1", name = "release_1" },
+    { skill = "retreat", dz_m = { range = [0.05, 0.058] }, name = "retreat_1" },
+    { skill = "wait", steps = 30, stage = "success" },
+]
+
+[task.modes.all.by_count."2".perturbations]
+failure = [
+    { type = "grasp_offset", xy_m = [0.015, 0.023] },
+    { type = "object_drop", stages = ["grasped_1"], phase = "transport_1", object = "@goal.stack_order.1", delay_steps = [8, 12], xy_jitter_m = [0.004, 0.015] },
+    { type = "place_offset", xy_m = [0.028, 0.04] },
+    { type = "wrong_target", object = "@goal.stack_order.1" },
+    { type = "stall", stages = ["grasped_1"], steps = [90, 126] },
+    { type = "object_shift", stages = ["stacked_1"], phase = "retreat_1", object = "@goal.stack_order.1", xy_m = [0.028, 0.038] },
+]
+recovery = [
+    { type = "object_drop", stages = ["grasped_1"], phase = "transport_1", object = "@goal.stack_order.1", xy_jitter_m = [0.002, 0.01] },
+    { type = "place_offset", xy_m = [0.018, 0.022] },
+    { type = "container_shift", stages = ["grasped_1"], phase = "place_1", object = "@goal.stack_order.0", xy_m = [0.03, 0.04] },
+    { type = "grasp_offset", xy_m = [0.01, 0.017] },
+]
+
+[task.modes.all.by_count."2".failures]
+rules = [
+    { name = "stall", if = ["stalled"] },
+    { name = "wrong_object_stacked", if = ["wrong_lift"] },
+    { name = "tower_knocked_over", if = ["stacked_1"], unless = ["on_1"] },
+    { name = "missed_grasp", unless = ["grasped_1"] },
+    { name = "drop_during_transport", unless = ["over_1"] },
+    { name = "slide_off" },
+]

@@ -36,6 +36,7 @@ class ExpertProgram:
     speed_scale: float = 1.0
     align_held: bool = False
     grasp_closing_offset_m: float = 0.0
+    align_held_height: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, "steps", tuple(self.steps))
@@ -73,6 +74,11 @@ def _ref(value, task, *, goal=True, region=False, points=()):
         return
     _require(isinstance(value, str), "Invalid reference")
     if value.startswith("@goal."):
+        if task.spec.mode_object_set and not task.spec.roles and value.startswith("@goal.stack_order."):
+            index = value.rsplit(".", 1)[-1]
+            _require(index.isdecimal() and int(index) < task.spec.raw["start"]["count"][0],
+                     f"Unknown stack order reference: {value}")
+            return
         _require(goal, "This skill requires an object target")
         _goal_ref(value, task)
     elif value.startswith("@"):
@@ -165,6 +171,7 @@ def parse_program(table, *, task, arm_spec, joint_limits=None) -> ExpertProgram:
     try:
         _require(isinstance(table, _Mapping) and not table.keys() - {
             "steps", "max_steps", "settle_steps", "max_retries", "speed_scale", "align_held", "grasp_closing_offset_m",
+            "align_held_height",
         }, "Invalid expert table")
         raw_steps = table.get("steps")
         _require(isinstance(raw_steps, list) and bool(raw_steps), "Expert steps must be a non-empty list")
@@ -179,6 +186,9 @@ def parse_program(table, *, task, arm_spec, joint_limits=None) -> ExpertProgram:
         _require(_number(speed_scale) and all(_number(v) and 0 < v <= 1 for v in speed_options), "Invalid speed_scale")
         align_held = table.get("align_held", False)
         _require(type(align_held) is bool, "align_held must be a boolean")
+        align_held_height = table.get("align_held_height", False)
+        _require(type(align_held_height) is bool and (not align_held_height or align_held),
+                 "align_held_height requires align_held")
         grasp_closing_offset = table.get("grasp_closing_offset_m", 0.0)
         _require(_number(grasp_closing_offset), "grasp_closing_offset_m must be finite")
         steps = []
@@ -207,7 +217,7 @@ def parse_program(table, *, task, arm_spec, joint_limits=None) -> ExpertProgram:
                 budget = max(durations)
             steps.append(ProgramStep(skill.name, name, stage, budget, nominal))
         return ExpertProgram(tuple(steps), *counts, task.spec.objects, tuple(approach), tuple(closing),
-                             float(speed_scale), align_held, float(grasp_closing_offset))
+                             float(speed_scale), align_held, float(grasp_closing_offset), align_held_height)
     except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
         if isinstance(exc, _ConfigError):
             raise

@@ -88,6 +88,7 @@ class IsaacGenEnv:
             raise _EnvError("Generation requires one environment")
         self._spec, self._frame, self._ever_grasped = spec, 0, False
         self._grasp_contact_frame = -5
+        self._object_contact_frames = {}
         self._placed_run, self._previous_run, self._signal_frame = 0, 0, None
         self._assets = select_generation_assets(self._task.spec, {name: state.size for name, state in spec.objects.items()})
         self._raw._generation_object_assets = self._assets
@@ -153,6 +154,15 @@ class IsaacGenEnv:
         group = observations.get("subtask_terms")
         signals = {} if group is None else {name: bool(as_torch(value).reshape(-1)[0].item()) for name, value in group.items()}
         checks = self._task.spec.raw.get("checks", {})
+        if self._spec.mode is not None:
+            active = {name: state for name, state in objects.items() if state.active}
+            for name, state in active.items():
+                asset = self._assets[name]
+                if all(self._has_contact(f"contact_{side}_{asset}", 0.05) for side in ("fixed", "moving")):
+                    self._object_contact_frames[name] = self._frame
+                recent = self._frame - self._object_contact_frames.get(name, -5) <= 4
+                signals[f"held:{name}"] = bool(recent and gap < 0.05
+                                              and _np.linalg.norm(_np.subtract(tcp.position, state.pose.position)) < 0.04)
         if checks.get("touched", {}).get("contact_signal") == "touch_contact":
             signals["touch_contact"] = any(self._has_contact(name, 0.1) for name in ("contact_grasp", "contact_touch_fixed"))
         if checks.get("holding", {}).get("contact_signal") == "target_held":

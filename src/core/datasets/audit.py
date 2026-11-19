@@ -13,8 +13,10 @@ from core.datasets.frames import read_frames as _read_frames
 from core.datasets.task_meta import list_sidecars as _list_sidecars, read_sidecar as _read_sidecar
 from core.generate.errors import SchemaError as _SchemaError
 from core.generate.fingerprint import traj_fp as _traj_fp, appearance_fp as _appearance_fp, episode_fp as _episode_fp
-from core.generate.manifest import Manifest as _Manifest, read_plan_json as _read_plan_json
+from core.generate.manifest import (Manifest as _Manifest, _read_generation_sources,
+                                   read_plan_json as _read_plan_json)
 from core.tasks.base import load_task_spec as _load_task_spec
+from core.tasks.stack_coverage import sidecar_cell as _sidecar_cell
 from core.utils.hashing import json_sha256 as _json_sha256
 
 
@@ -126,7 +128,10 @@ def audit_dataset(root, *, source_root=None, check_manifest=True):
                     continue
                 fp, attempt = sc["fingerprints"] or {}, sc["attempt"] or {}
                 pairs = [(line.kind.value, sc["kind"]), (line.attempt_index, attempt.get("index")),
-                         (line.seed, attempt.get("seed")), (line.num_frames, sc["num_frames"])]
+                         (line.seed, attempt.get("seed")), (line.num_frames, sc["num_frames"]),
+                         (line.mode, sc.get("mode"))]
+                if sc["task"] == "stack_cubes":
+                    pairs.append((line.cell, _sidecar_cell(sc)))
                 pairs.extend((getattr(line, key), fp.get(key)) for key in ("scenario_key", "spec_fp", "traj_fp", "appearance_fp", "episode_fp"))
                 if any(a != b for a, b in pairs):
                     fail("counts_match", f"Manifest disagrees with episode {line.episode_index}")
@@ -168,11 +173,18 @@ def audit_dataset(root, *, source_root=None, check_manifest=True):
                     fail(name, f"Episodes {seen[value]} and {index} share {key}")
                 seen[value] = index
     holdout = None
-    if (root / "meta" / "generation_plan.json").exists():
-        try:
+    try:
+        source_plans = _read_generation_sources(root)
+        if (root / "meta" / "generation_plan.json").exists():
+            if source_plans:
+                raise ValueError("Both a generation plan and merged source plans are present")
             holdout = _read_plan_json(root)["holdout"]
-        except (ValueError, OSError) as exc:
-            fail("holdout_absent", f"Cannot read holdouts: {exc}")
+        elif source_plans:
+            holdout = source_plans[0]["holdout"]
+            if any(plan["holdout"] != holdout for plan in source_plans[1:]):
+                raise ValueError("Merged generation holdouts differ")
+    except (ValueError, OSError) as exc:
+        fail("holdout_absent", f"Cannot read holdouts: {exc}")
     task_holdouts = {}
     for index, sc in sidecars.items():
         try:

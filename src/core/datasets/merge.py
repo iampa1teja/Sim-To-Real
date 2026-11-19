@@ -13,7 +13,9 @@ from core.datasets.task_meta import (list_sidecars as _list_sidecars, read_sidec
                                     write_sidecar as _write_sidecar)
 from core.generate.errors import (ConfigError as _ConfigError, DuplicateError as _DuplicateError,
                                   GenerationError as _GenerationError, SchemaError as _SchemaError)
-from core.generate.manifest import Manifest as _Manifest, read_plan_json as _read_plan_json
+from core.generate.manifest import (Manifest as _Manifest, _attempt_key,
+                                   _read_generation_sources,
+                                   read_plan_json as _read_plan_json)
 from core.utils.hashing import canonical_json as _canonical_json
 
 
@@ -53,9 +55,15 @@ class ShardSummary:
 class MergePlan:
     index_maps: tuple[dict[int, int], ...]
     total: int
+    independent_seeds = False
 
     def __post_init__(self):
         object.__setattr__(self, "index_maps", tuple(dict(m) for m in self.index_maps))
+
+
+@_dataclass(frozen=True)
+class _IndependentMergePlan(MergePlan):
+    independent_seeds = True
 
 
 def _info(root):
@@ -92,7 +100,41 @@ def _check_plan(plan, shards):
         raise ValueError("Merge plan does not match shards")
 
 
+def _independent_plans(shards, plans):
+    allowed_differences = {"master_seed", "shard", "dst_root", "quotas", "max_attempt_factor",
+                           "max_consecutive_skips", "repo_id"}
+    run_plans = []
+    for shard, plan in zip(shards, plans):
+        sources = _read_generation_sources(shard.root)
+        if plan is not None and not sources:
+            run_plans.append(plan)
+        elif plan is None and sources:
+            run_plans.extend(sources)
+        else:
+            raise _ConfigError("Each independently seeded shard needs its generation provenance")
+    keys = ("task", "arm", "arm_files_sha256", "scene", "holdout")
+    canonical = run_plans[0]
+    config = {key: value for key, value in canonical["config"].items() if key not in allowed_differences}
+    seen = set()
+    for plan in run_plans:
+        actual_config = {key: value for key, value in plan["config"].items() if key not in allowed_differences}
+        mode_structure = plan.get("task_mode_structure_sha256")
+        task_agrees = (plan["task_toml_sha256"] == canonical["task_toml_sha256"]
+                       or mode_structure is not None and mode_structure == canonical.get("task_mode_structure_sha256"))
+        if not task_agrees or actual_config != config or any(plan[key] != canonical[key] for key in keys):
+            raise _ConfigError("Independent generation plans differ in task or simulation settings")
+        identity = plan["master_seed"], tuple(plan["shard"])
+        if identity in seen:
+            raise _DuplicateError("Repeated master seed and shard across generation sources")
+        seen.add(identity)
+    return sorted(run_plans, key=lambda plan: (plan["master_seed"], plan["shard"]))
+
+
 def plan_merge(shards):
+    return _plan_merge(shards)
+
+
+def _plan_merge(shards, *, independent_seeds=False):
     if not shards:
         raise ValueError("At least one shard is required")
     for shard in shards:
@@ -101,15 +143,19 @@ def plan_merge(shards):
     for info in infos[1:]:
         if any(info.get(key) != infos[0].get(key) for key in ("codebase_version", "fps", "features", "robot_type")):
             raise _ConfigError("Shard info.json values differ")
-    if any(p is None for p in plans) and not all(p is None for p in plans):
+    if independent_seeds:
+        _independent_plans(shards, plans)
+    elif any(_read_generation_sources(shard.root) for shard in shards):
+        raise _ConfigError("Independently seeded inputs require --independent-seeds")
+    elif any(p is None for p in plans) and not all(p is None for p in plans):
         raise _ConfigError("Generation plans must be present in all shards or none")
-    if plans[0] is not None:
+    elif plans[0] is not None:
         for plan in plans[1:]:
             if any(plan[key] != plans[0][key] for key in ("task", "config_sha256", "task_toml_sha256", "arm_files_sha256")):
                 raise _ConfigError("Generation plan hashes differ")
     episode_seen, scenario_seen, manifest_seen = set(), set(), set()
     for shard in shards:
-        keys = {(line.task, line.kind, line.attempt_index)
+        keys = {_attempt_key(line, independent_seeds)
                 for line in _Manifest(shard.root / "meta" / "generation_manifest.jsonl").lines()}
         for values, seen, name in ((set(shard.episode_fps), episode_seen, "episode fingerprint"),
                                    (set(shard.scenario_keys), scenario_seen, "original scenario key"),
@@ -118,7 +164,8 @@ def plan_merge(shards):
                 raise _DuplicateError(f"Repeated {name} across shards")
             seen.update(values)
     maps, total = _maps(shards)
-    return MergePlan(maps, total)
+    plan_type = _IndependentMergePlan if independent_seeds else MergePlan
+    return plan_type(maps, total)
 
 
 def merge_frames(plan, shards, dst_root, repo_id):
@@ -157,6 +204,7 @@ def merge_frames(plan, shards, dst_root, repo_id):
 
 def apply_merge_meta(plan, shards, dst_root):
     _check_plan(plan, shards)
+    sources = _independent_plans(shards, [_plan(shard) for shard in shards]) if plan.independent_seeds else ()
     dst_root = _Path(dst_root)
     manifest_path = dst_root / "meta" / "generation_manifest.jsonl"
     if _list_sidecars(dst_root) or manifest_path.exists():
@@ -177,3 +225,5 @@ def apply_merge_meta(plan, shards, dst_root):
             lines.append(_canonical_json(payload) + "\n")
     if has_manifest:
         _atomic_text(manifest_path, "".join(lines))
+    if sources:
+        _atomic_text(dst_root / "meta" / "generation_sources.json", _json.dumps(sources, indent=2, sort_keys=True))

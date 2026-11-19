@@ -74,13 +74,18 @@ def scenario_key(spec) -> str:
     payload = {"v": 1, "task": spec.task, "arm": spec.arm, "scene": spec.scene,
                "objects": _active_objects(spec, near=False), "goal": _quantized(spec.goal, 1e-3),
                "q0": [quantize(float(q), _math.pi/360) for q in spec.initial_q], "held": spec.held_object is not None}
+    if spec.mode is not None:
+        payload["mode"] = spec.mode
     return _json_sha256(payload)
 
 
 def near_key(spec) -> str:
-    return _json_sha256({"v": 1, "near": True, "task": spec.task, "arm": spec.arm, "scene": spec.scene,
-                         "objects": _active_objects(spec, near=True), "goal": _quantized(spec.goal, 5e-3),
-                         "held": spec.held_object is not None})
+    payload = {"v": 1, "near": True, "task": spec.task, "arm": spec.arm, "scene": spec.scene,
+               "objects": _active_objects(spec, near=True), "goal": _quantized(spec.goal, 5e-3),
+               "held": spec.held_object is not None}
+    if spec.mode is not None:
+        payload["mode"] = spec.mode
+    return _json_sha256(payload)
 
 
 def spec_fp(spec) -> str:

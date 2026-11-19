@@ -27,7 +27,7 @@ SIM_PROGRAMS = {"record": "lerobot_agent", "eval": "lerobot_eval", "rollout": "r
                 "calibration-stats": "calibration_stats",
                 "generate": "scripted_generate", "generate-plan": "plan_generation",
                 "arm-kinematics": "extract_kinematics", "dataset-audit": "audit_dataset",
-                "dataset-merge": "merge_shards", "dataset-upload": "upload_dataset"}
+                "dataset-merge": "merge_shards", "dataset-split": "split_dataset", "dataset-upload": "upload_dataset"}
 
 
 class CliError(ValueError):

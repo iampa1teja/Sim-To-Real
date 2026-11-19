@@ -84,6 +84,8 @@ class ScriptedExpert:
         self._poses = {name: state.pose for name, state in obs.objects.items() if state.active}
         self._reset_poses = dict(self._poses)
         self._roles = dict(spec.roles)
+        self._ref_override = {}
+        self._planned_support = None
         self._held = spec.held_object
         self._index, self._state, self._emitted = 0, None, 0
         self._done, self._ready = False, True
@@ -103,7 +105,20 @@ class ScriptedExpert:
                         and any(key in step.params for key in ("target", "q", "gap_m"))):
                     self._trigger = i
                     break
-            if type_ == "wrong_target" and "target" in self._roles:
+            if type_ == "wrong_target" and "swap" in self._pert.params:
+                a, b = self._pert.params["swap"]
+                self._roles[a], self._roles[b] = self._roles[b], self._roles[a]
+                self._wrong = True
+            elif type_ == "wrong_target" and "object" in self._pert.params:
+                ref = self._pert.params["object"]
+                name = self._resolve(ref)
+                set_name = self._program.objects[name].params.get("set")
+                alternatives = sorted(other for other in self._poses if other != name
+                                      and self._program.objects[other].params.get("set") == set_name)
+                if alternatives:
+                    self._ref_override[ref] = alternatives[int(_rng_for(spec.seed, "expert").integers(len(alternatives)))]
+                    self._wrong = True
+            elif type_ == "wrong_target" and "target" in self._roles:
                 target = self._roles["target"]
                 set_name = self._program.objects[target].params.get("set")
                 candidates = sorted(name for name in self._poses if name != target and set_name is not None
@@ -115,6 +130,8 @@ class ScriptedExpert:
     def _resolve(self, value):
         if not isinstance(value, str):
             return value
+        if value in self._ref_override:
+            return self._ref_override[value]
         if value.startswith("@goal."):
             result = self._spec.goal
             for part in value.split(".")[1:]:
@@ -198,7 +215,7 @@ class ScriptedExpert:
                 offset = _np.asarray(held.pose.position) - start
                 # A distant object may have slipped out before the next skill starts.
                 if _np.linalg.norm(offset) < 0.055:
-                    self._state["held_offset_xy"] = offset[:2]
+                    self._state["held_offset"] = offset
         if step.skill == "grasp":
             name = self._resolve(step.params["target"])
             point = self._centre(name) + [0, 0, step.params["z_offset_m"]]
@@ -257,8 +274,9 @@ class ScriptedExpert:
                 goal = goal + [0, 0, params["height_m"]]
             else:
                 goal = goal + params["offset_m"] + _np.array([0, 0, (self._dims(self._held)[2]/2 if self._held else 0) + params["clearance_m"]])
-            if "held_offset_xy" in state:
-                goal[:2] -= state["held_offset_xy"]
+            if "held_offset" in state:
+                axis_count = 3 if kind == "place" and self._program.align_held_height else 2
+                goal[:axis_count] -= state["held_offset"][:axis_count]
         elif kind == "touch":
             goal, _ = self._destination(params["target"])
         elif kind == "push":
@@ -467,6 +485,7 @@ class ScriptedExpert:
         self._index = previous[-1] + 1 if previous else 0
         self._index = min(self._index, len(self._program.steps) - 1)
         self._roles = dict(self._spec.roles)
+        self._ref_override.clear()
         self._wrong = False
         self._release_offset_index = None
         self._state = None
@@ -479,26 +498,51 @@ class ScriptedExpert:
     def act(self, obs, progress):
         if not self._ready:
             raise RuntimeError("ScriptedExpert.act requires reset")
+        support_shifted = False
         if not self._blind:
+            if self._spec.mode is not None and self._state is not None and not self._done:
+                step = self._program.steps[self._index]
+                if step.skill in ("transport", "place"):
+                    name = self._resolve(step.params["target"])
+                    if isinstance(name, str) and name in self._poses and name in obs.objects:
+                        support_shifted = _math.dist(self._poses[name].position, obs.objects[name].pose.position) > 0.02
             self._poses.update({name: state.pose for name, state in obs.objects.items() if state.active})
         if self._pert is not None and self._pert.type == "stall":
             stage = self._pert.onset_stage
             if self._stall_onset is None and (stage is None or progress.furthest_index >= self._stages.index(stage)):
                 self._stall_onset = obs.frame + self._pert.delay_steps
-            if self._stall_onset is not None and self._stall_onset <= obs.frame < self._stall_onset + self._pert.params["steps"]:
-                self._mark_motion(obs)
-                return self._action(True)
+            if self._stall_onset is not None and obs.frame >= self._stall_onset:
+                if obs.frame < self._stall_onset + self._pert.params["steps"]:
+                    self._mark_motion(obs)
+                    return self._action(True)
+                if self._spec.mode is not None:
+                    self._done = True
         if self._done:
             return self._action(self._wrong)
         detect = not self._blind and len(self.reentries) < self._program.max_retries
-        resumed = self._reenter(obs, progress) if detect and progress.regressed_stage is not None else None
+        resume_stage = None
+        if self._spec.mode is not None:
+            if "reached_2" in self._stages and (progress.regressed_stage == "stacked_1"
+                                               or support_shifted and self.phase == "place_2"):
+                resume_stage = "reached_1"
+            elif progress.regressed_stage in ("lifted", "over_base") and not progress.satisfied.get("holding"):
+                resume_stage = "grasped"
+        resumed = self._reenter(obs, progress, resume_stage) if detect and (
+            progress.regressed_stage is not None or support_shifted) else None
         if self._state is None:
             self._enter(obs)
         if resumed is None and self._emitted > 0 and self._terminated(obs, progress):
             step = self._program.steps[self._index]
             if step.skill == "grasp":
                 self._held = self._resolve(step.params["target"])
+            elif step.skill == "place" and self._spec.mode is not None and self._blind and self._held:
+                surface, _ = self._destination(step.params["target"])
+                surface[2] += self._dims(self._held)[2] / 2
+                self._planned_support = _replace(self._poses[self._held], position=tuple(surface))
             elif step.skill == "release":
+                if self._held and self._planned_support is not None:
+                    self._poses[self._held] = self._planned_support
+                    self._planned_support = None
                 self._held = None
             stage = step.stage
             if stage is not None and step.skill != "approach":
@@ -510,7 +554,12 @@ class ScriptedExpert:
             else:
                 failed_stage = lost_target = False
             if detect and (failed_stage or lost_target or (self._wrong and step.skill == "grasp")):
-                resumed = self._reenter(obs, progress, stage if lost_target else None)
+                resume_stage = stage if lost_target else None
+                if self._spec.mode is not None and failed_stage and step.skill == "release":
+                    # The cube has left the gripper. A retry must pick it up again.
+                    resume_stage = next((earlier.stage for earlier in reversed(self._program.steps[:self._index])
+                                         if earlier.skill == "grasp" and earlier.stage is not None), None)
+                resumed = self._reenter(obs, progress, resume_stage)
             if resumed is None:
                 if self._index == len(self._program.steps) - 1:
                     self._done = True

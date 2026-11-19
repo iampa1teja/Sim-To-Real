@@ -9,7 +9,8 @@ import numpy as _np
 
 from core.generate.errors import ConfigError as _ConfigError, EnvError as _EnvError, SamplingError as _SamplingError
 from core.generate.protocols import Kind as _Kind, PerturbationGroup as _Group, PerturbationSpec as _PerturbationSpec
-from core.tasks.base import Pose as _Pose, episode_objects as _episode_objects
+from core.tasks.base import CheckContext as _CheckContext, Pose as _Pose, episode_objects as _episode_objects
+from core.tasks.generic import _static_ref, resolve_ref as _resolve_ref
 
 
 @_dataclass(frozen=True)
@@ -33,6 +34,8 @@ class PerturbationType:
             tagged = {step.get("stage") for step in steps if any(key in step for key in ("target", "q", "gap_m"))}
             return tuple(stage for stage in stages if stage in tagged)
         if self.name in ("object_shift", "container_shift"):
+            if task.spec.mode_object_set:
+                return stages[:-1]
             skill = "grasp" if self.name == "object_shift" else "release"
             for step in steps:
                 if step.get("skill") == skill and step.get("stage") is not None:
@@ -98,7 +101,25 @@ def _validate(task, override):
             _require(_Kind(kind) in ptype.kinds, f"{name} does not support {kind}")
             weight = entry.get("weight", 1.)
             _require(_number(weight) and weight >= 0, "Invalid perturbation weight")
-            _require(not entry.keys() - (ptype.params.keys() | {"type", "weight", "stages"}), "Unknown perturbation parameter")
+            extra = {"phase"} if ptype.group is _Group.WORLD else set()
+            if name in ("object_drop", "wrong_target"):
+                extra.add("object")
+            if name == "wrong_target" and task.spec.mode_object_set:
+                extra.add("swap")
+            _require(not entry.keys() - (ptype.params.keys() | {"type", "weight", "stages"} | extra),
+                     "Unknown perturbation parameter")
+            if "phase" in entry:
+                steps = task.spec.raw["expert"]["steps"]
+                _require(entry["phase"] in {step.get("name", step["skill"]) for step in steps}, "Unknown perturbation phase")
+            if "object" in entry:
+                _require(isinstance(entry["object"], str), "Expected an object reference")
+                _static_ref(entry["object"], task.spec)
+            if "swap" in entry:
+                swap = entry["swap"]
+                _require(isinstance(swap, list) and len(swap) == 2
+                         and all(isinstance(role, str) and role in task.spec.roles for role in swap)
+                         and swap[0] != swap[1] and "object" not in entry,
+                         "Wrong order requires two different roles")
             allowed = ptype.allowed_stages(task)
             if "stages" in entry:
                 stages = entry["stages"]
@@ -109,10 +130,10 @@ def _validate(task, override):
                 _require(needs[name] in skills, f"{name} needs a {needs[name]} step")
             if name == "target_offset":
                 _require(bool(allowed), "target_offset needs a tagged target step")
-            if name == "object_drop":
+            if name == "object_drop" and "object" not in entry:
                 _require("target" in task.spec.roles, "object_drop needs a target role")
             if name == "wrong_target":
-                target = task.spec.roles.get("target")
+                target = task.spec.mode_object_set or task.spec.roles.get("target")
                 _require(target in task.spec.object_sets, "wrong_target needs an object set target")
                 count = task.spec.raw.get("start", {}).get("count", (0, task.spec.object_sets[target].count_max))
                 _require(count[1] >= 2, "wrong_target needs at least two possible objects")
@@ -120,8 +141,7 @@ def _validate(task, override):
                 value = entry.get(key, default)
                 _require(value is not None, f"Missing required parameter {key}")
                 if key == "object":
-                    _require(isinstance(value, str) and (value[1:] in task.spec.roles if value.startswith("@")
-                                                        else value in task.spec.objects), "Unknown object reference")
+                    _static_ref(value, task.spec)
                     continue
                 integer = key in ("delay_steps", "steps")
                 _require(isinstance(value, (tuple, list)) and len(value) == 2
@@ -143,7 +163,7 @@ def draw_perturbation(task, kind, rng, weights_override=None, *, start=None):
     weights = _np.array([override.get(e["type"], e.get("weight", 1.)) for e in entries], dtype=float)
     _require(float(weights.sum()) > 0, "Perturbation weights sum to zero")
     if start is not None:
-        target_set = task.spec.roles.get("target")
+        target_set = task.spec.mode_object_set or task.spec.roles.get("target")
         count = sum(o.active and task.spec.objects[name].params.get("set") == target_set
                     for name, o in start.objects.items() if name in task.spec.objects)
         if count < 2:
@@ -156,6 +176,9 @@ def draw_perturbation(task, kind, rng, weights_override=None, *, start=None):
     ptype = PERTURBATION_TYPES[entry["type"]]
     onset = str(rng.choice(entry["stages"])) if "stages" in entry else None
     params, delay = {}, 0
+    for key in ("phase", "object", "swap"):
+        if key in entry and key not in ptype.params:
+            params[key] = entry[key]
     for key, default in ptype.params.items():
         value = entry.get(key, default)
         if isinstance(value, str):
@@ -190,12 +213,13 @@ class WorldPerturber:
     def __init__(self, spec, task_spec, rng):
         self._spec, self._task, self._rng = spec, task_spec, rng
         self._objects = _episode_objects(task_spec, spec)
+        self._context = _CheckContext.from_spec(spec, task_spec)
         self.applied = False
         self.onset_frame = None
         self._latch = self._due_t = None
         self._disabled = self._checked_drop = False
 
-    def due(self, progress, t):
+    def due(self, progress, t, *, phase=None):
         p = self._spec.perturbation
         if p is None or p.group is not _Group.WORLD or self.applied or self._disabled:
             return False
@@ -204,6 +228,8 @@ class WorldPerturber:
         if self._latch is None and progress.furthest_index >= index:
             self._latch = t
         if self._latch is None or t < self._latch + p.delay_steps:
+            return False
+        if "phase" in p.params and phase != p.params["phase"]:
             return False
         if p.type == "object_drop" and not self._checked_drop:
             self._checked_drop = True
@@ -217,8 +243,8 @@ class WorldPerturber:
         if self._due_t is None or self.applied:
             raise RuntimeError("World perturbation is not due")
         p = self._spec.perturbation
-        ref = "@target" if p.type == "object_drop" else p.params["object"]
-        name = self._spec.roles[ref[1:]] if ref.startswith("@") else ref
+        ref = p.params.get("object", "@target")
+        name = _resolve_ref(ref, self._context)
         if name not in obs.objects or not obs.objects[name].active:
             raise _EnvError(f"Missing or inactive perturbation object: {name}")
         old = obs.objects[name].pose

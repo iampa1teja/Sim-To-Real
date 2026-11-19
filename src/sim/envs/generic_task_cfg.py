@@ -65,11 +65,12 @@ def apply_generate(cfg, task):
 
     assets = generation_assets(task.spec)
     _apply(cfg, task, assets)
-    if task.spec.raw.get("checks", {}).get("holding", {}).get("contact_signal") == "target_held":
+    modal = bool(task.spec.raw.get("modes"))
+    if modal or task.spec.raw.get("checks", {}).get("holding", {}).get("contact_signal") == "target_held":
         links = _load_arm_spec(_os.environ.get("S2R_ARM"))[0]["links"]
-        target = task.spec.roles["target"]
+        target = task.spec.roles.get("target")
         for name, variants in assets.items():
-            if name != target and task.spec.objects[name].params.get("set") != target:
+            if not modal and name != target and task.spec.objects[name].params.get("set") != target:
                 continue
             for asset in variants:
                 for side, link in (("fixed", links["ee"]), ("moving", links["moving_jaw"])):
@@ -79,4 +80,4 @@ def apply_generate(cfg, task):
                     )
                     setattr(cfg.scene, f"contact_{side}_{asset}", sensor)
     cfg.terminations = None
-    cfg.episode_length_s = (task.spec.raw.get("expert", {}).get("max_steps", 600)+1)*cfg.decimation*cfg.sim.dt
+    cfg.episode_length_s = (task.max_episode_steps + 1) * cfg.decimation * cfg.sim.dt

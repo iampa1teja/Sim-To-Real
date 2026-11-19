@@ -296,6 +296,7 @@ class EpisodeSpec(_Json):
     fps: int = 30
     expert_params: _Mapping[str, _Any] = _field(default_factory=_empty_mapping)
     physics: _Mapping[str, _Mapping[str, float]] = _field(default_factory=_empty_mapping)
+    mode = None
     _schema = "episode_spec/1"
     _optional = frozenset({"expert_params", "physics"})
     __hash__ = None
@@ -323,6 +324,27 @@ class EpisodeSpec(_Json):
     @property
     def expert_mode(self) -> _Literal["closed_loop", "blind"]:
         return "blind" if self.kind is Kind.FAILURE else "closed_loop"
+
+    @classmethod
+    def from_json(cls, d) -> _Self:
+        if cls is EpisodeSpec and isinstance(d, dict) and "mode" in d:
+            if d["mode"] is not None:
+                return _ModeEpisodeSpec.from_json(d)
+            d = {key: value for key, value in d.items() if key != "mode"}
+        return super().from_json(d)
+
+
+@_dataclass(frozen=True)
+class _ModeEpisodeSpec(EpisodeSpec):
+    """An EpisodeSpec with mode information for a modal task."""
+
+    mode: str = _field(kw_only=True)
+    __hash__ = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.mode) is not str or not self.mode:
+            raise ValueError("Episode mode must be a non-empty string")
 
 
 @_dataclass(frozen=True)

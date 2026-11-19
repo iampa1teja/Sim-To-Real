@@ -76,6 +76,10 @@ def draw_appearance(parent, *, task_spec, terms, exposure_range, robot_colors, r
     palette = [name for name in task_spec.palette if name not in task_spec.holdout.colors]
     roles = parent["roles"]
     target = roles.get("target")
+    templates = task_spec.instruction_templates
+    if parent.get("mode") is not None:
+        templates = tuple(task_spec.raw["modes"][parent["mode"]]["instruction_template"]["texts"])
+        target = target or next(iter(roles.values()), names[0])
     group = []
     if recolor and palette and target in base and base[target] is not None:
         target_set = parent["objects"][target]["set"]
@@ -94,7 +98,6 @@ def draw_appearance(parent, *, task_spec, terms, exposure_range, robot_colors, r
             distractors = rng.choice([name for name in palette if name != target_color], len(group) - 1, replace=not distinct)
             colors[group[0]] = target_color
             colors.update({name: str(color) for name, color in zip(group[1:], distractors)})
-        templates = task_spec.instruction_templates
         instruction = (_render(templates[rng.integers(len(templates))], roles, colors, parent.get("goal", {}))
                        if templates else parent["instruction"])
         light = float(rng.uniform(*exposure_range)) if "light" in terms else None

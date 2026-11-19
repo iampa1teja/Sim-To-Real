@@ -114,7 +114,7 @@ def _coverage(runs, n, *, phases=False):
 def validate_sidecar(payload, *, num_frames=None, fps=None) -> None:
     """Validate exact schema keys, types, timelines and cross-field invariants."""
     try:
-        _keys(payload, _TOP_KEYS)
+        _keys(payload, _TOP_KEYS, ("mode", "stack_order"))
         _json_tree(payload)
         _integer(payload["schema_version"], 2, 2)
         _integer(payload["episode_index"], 0)
@@ -140,6 +140,15 @@ def validate_sidecar(payload, *, num_frames=None, fps=None) -> None:
         _boolean(payload["success"], True)
         _Kind(payload["kind"])
         _require(type(payload["objects"]) is dict and type(payload["roles"]) is dict, "objects and roles must be mappings")
+        if "mode" in payload:
+            _string(payload["mode"])
+            _require(bool(payload["mode"]), "Mode cannot be empty")
+        if "stack_order" in payload:
+            order = payload["stack_order"]
+            _list(order)
+            _require("mode" in payload and all(type(name) is str for name in order)
+                     and len(order) == len(payload["objects"]) and set(order) == set(payload["objects"]),
+                     "Stack order must contain every active object exactly once")
         for name, obj in payload["objects"].items():
             _string(name)
             _keys(obj, ("set", "size_m", "color", "active", "role", "position", "orientation_wxyz"))

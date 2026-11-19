@@ -52,6 +52,7 @@ plan_generation = "core.scripts.plan_generation:main"
 extract_kinematics = "sim.generate.extract_kinematics:main"
 audit_dataset = "core.scripts.audit_dataset:main"
 merge_shards = "core.scripts.merge_shards:main"
+split_dataset = "core.scripts.split_dataset:main"
 upload_dataset = "core.scripts.upload_dataset:main"
 
 # Real arm / calibration

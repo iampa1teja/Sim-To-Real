@@ -1463,3 +1463,72 @@ Owner request: generated episodes must not repeat. Every episode draws its layou
 ### 16.9 Task tables
 
 All 17 tasks: placements and point goals in the workspace (pushing tasks and `prim_test_reach` with `workspace_inset_m = 0.045`); containers turn (`yaw_deg` span ≥ 90°, except bowls); `nudge`, `push_to_region` and `place_at` draw their target area around the cube; `initial_q = {around = "home", spread = 0.12}`; no leading home move; `speed_scale = {range = [0.6, 1.0]}`; approach heights, lift heights, transport heights, retreat heights and release dwell vary; `max_steps` and stall lengths ×1.5; cubes have five size variants 18–26 mm; movable objects have physics ranges. The exact tables are `docs/v4/prompts/WP14_tasks.diff`.
+
+## 17. Task modes and dataset splits
+
+### 17.1 Mode tables and sampling
+
+A task may define `[task.modes.<name>]` with a positive `weight`, an inclusive
+`count = [lo, hi]` for its object set, and its own `roles`,
+`instruction_template.texts`, `stages`, `checks`, `expert`, `perturbations`
+and `failures`. The task's objects, sets, palette, start placement rules and
+physics apply to every mode. `by_count."<n>"` can replace the stage, check,
+expert, perturbation and failure tables for a particular count.
+
+Each attempt draws its mode from `rng_for(seed, "mode")` using the normalized
+weights in table order, before drawing from the start stream. Count is drawn
+from the allowed range with the start stream. Each role bound to the same set
+takes a distinct active slot in role order. `{<role>.color}` renders the colour
+of that role's slot. Role-free stacking draws an order of the active slots
+from the start stream and records it as `goal.stack_order`.
+
+`EpisodeSpec.mode` is optional and is omitted when absent. The scenario and
+near fingerprints incorporate the mode when present. Sidecars accept an
+optional top-level string `mode` and can record the chosen `stack_order`.
+The generation manifest records mode and stacking coverage cell when
+available, including on rejected attempts. Tasks without modes retain their
+existing serialization and fingerprints.
+
+### 17.2 Stacking checks and coverage
+
+`tower = {objects = ["@bottom", "@middle", "@top"]}` checks the tower
+bottom to top. Each adjacent pair must meet the support height and be centred
+within half the smaller cube's horizontal width, and the top cube must be
+released. `tower = {objects = "all", order = "any"}` checks that every active
+cube forms a tower, ordered by height.
+
+An expert with `align_held` corrects placement for the held cube's observed
+horizontal offset. It can also set `align_held_height` to account for the
+observed vertical offset during placement.
+
+`stack_cubes` has 27 coverage cells. Pair mode names the target and base
+colours, with six ordered assignments at each of two and three cubes.
+Tower mode names all three colours in order, with six assignments. All mode
+has three unordered pairs for two cubes and six recorded expert orders for
+three cubes. Each cell needs at least 10 original successes, 5 original
+failures and 5 original recoveries. Each applicable failure mode and
+recovery perturbation needs at least 3 originals in its mode.
+
+### 17.3 Audited splits and independent generations
+
+`s2r dataset-split --src_root X --dst_root Y --by kind` reads an audited,
+unchanged dataset and writes a LeRobot v3 dataset for each value, in source
+order. `--by mode` and nested sidecar paths such as `attempt.index` also
+work. Replay copies use their original's grouping value. Frames, labels,
+fingerprints and encoded video are preserved. Episode indices, global row
+indices and the corresponding metadata offsets are remapped to the split.
+Generation manifest entries are kept for retained originals. Each output is
+audited, with the source originals supplied for replay validation.
+`--source_root` can supply the original dataset after relocation.
+
+`--ratio success=2,failure=1,recovery=1` requires those exact proportions.
+The splitter removes whole replay families, starting with the cells with
+the most episodes above their minimum. It preserves the minimum for each
+cell and refuses an infeasible ratio or an existing destination.
+
+`s2r dataset-merge --independent-seeds` joins compatible audited runs that
+use different master seeds. It preserves the original generation plans
+and includes the attempt seed in merged manifest identity. The task, scene,
+arm, feature schema and simulation settings must agree. Modal generation
+plans also record the task structure hash before applying the mode weights,
+so independent shards may adjust those weights to fill thin coverage cells.

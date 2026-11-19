@@ -213,6 +213,8 @@ class FakeEnv:
                       >= success.get("min_lift", .01))
         signals = dict(holding=holding, grasped=holding, lifted=lifted, placed=placed,
                        success=placed and self._placed_streak >= success.get("confirm_steps", 25))
+        if self._spec.mode is not None:
+            signals.update({f"held:{name}": name == self._held for name, state in self._objects.items() if state.active})
         return _ExpertObs(self._frame, self._q, _pose(self._ee), _pose(self._tcp),
                           self._grip.gap_from_angle(self._q[self._grip.index]), self._objects, signals)
 

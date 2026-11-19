@@ -107,7 +107,7 @@ def _make_env(args, cfg, task):
     if env_cfg.decimation < 1 or abs(env_cfg.decimation*env_cfg.sim.dt-1/cfg.fps) > 1e-8:
         raise ValueError("Requested fps is not a multiple of the physics timestep")
     env_cfg.terminations = None
-    env_cfg.episode_length_s = (task.spec.raw.get("expert", {}).get("max_steps", 600)+1)/cfg.fps
+    env_cfg.episode_length_s = (task.max_episode_steps + 1) / cfg.fps
     env_cfg.observations.visual = None
     if not cfg.cameras:
         for name in dir(env_cfg.scene):

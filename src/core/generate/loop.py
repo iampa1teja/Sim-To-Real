@@ -3,8 +3,10 @@
 from copy import copy as _copy
 from dataclasses import dataclass as _dataclass, replace as _replace
 from datetime import datetime as _datetime, timezone as _timezone
+from hashlib import sha256 as _sha256
 from pathlib import Path as _Path
 from types import MappingProxyType as _MappingProxyType
+import json as _json
 import math as _math
 import time as _time
 
@@ -28,6 +30,7 @@ from core.generate.labels import (accept as _accept, build_phases as _build_phas
 from core.generate.manifest import (Manifest as _Manifest, ManifestLine as _ManifestLine, reconcile as _reconcile,
                                     write_plan_json as _write_plan_json)
 from core.generate.perturbations import WorldPerturber as _WorldPerturber, ou_noise as _ou_noise
+from core.tasks.stack_coverage import spec_cell as _spec_cell
 from core.generate.plan import KINDS as _KINDS, iter_plan as _iter_plan, shard_attempts as _shard_attempts, shard_quota as _shard_quota
 from core.generate.protocols import (AttemptStatus as _Status, EpisodeResult as _EpisodeResult,
                                      Fingerprints as _Fingerprints, Kind as _Kind, PerturbationGroup as _Group,
@@ -50,16 +53,24 @@ def home_q(arm, *, setup=None):
 def make_expert_factory(task, arm, *, setup=None, motion_idle_steps=0):
     arm_spec, _ = _load_arm_spec(arm)
     lower, upper = _expert_joint_limits(arm, setup=setup)
-    program = _parse_program(task.spec.raw["expert"], task=task, arm_spec=arm_spec, joint_limits=(lower, upper))
+    programs = {variant: _parse_program(variant.spec.raw["expert"], task=variant, arm_spec=arm_spec,
+                                        joint_limits=(lower, upper)) for variant in task.episode_tasks()}
     chain, grip, limits = _KinematicChain.from_arm(arm), _Gripper.from_arm(arm), _MotionLimits.from_arm(arm)
-    return lambda spec: _ScriptedExpert(program, chain, grip, lower=lower, upper=upper, limits=limits,
-                                        fps=spec.fps, stages=task.stages, motion_idle_steps=motion_idle_steps)
+
+    def factory(spec):
+        variant = task.for_episode(spec)
+        return _ScriptedExpert(programs[variant], chain, grip, lower=lower, upper=upper, limits=limits,
+                               fps=spec.fps, stages=variant.stages, motion_idle_steps=motion_idle_steps)
+
+    return factory
 
 
 def _task_for_scene(task, scene, arm):
     height = _generation_table_height(scene, arm)
     if height is None:
         return task
+    if task.spec.raw.get("modes"):
+        return task.with_table_height(height)
     raw = task.spec.raw
     placed = _copy(task)
     placed.spec = _replace(task.spec, raw={**raw, "start": {**raw.get("start", {}), "table_z_m": height}})
@@ -90,6 +101,7 @@ def _finite_obs(obs):
 
 
 def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, perturber_rng=None):
+    task = task.for_episode(spec)
     tracker, ctx = task.make_tracker(), _CheckContext.from_spec(spec, task.spec)
     perturber = _WorldPerturber(spec, task.spec, perturber_rng if perturber_rng is not None else _rng_for(spec.seed, "perturbation"))
     noise = (_ou_noise(spec.noise, ~mapping.gripper_mask, spec.max_steps,
@@ -98,6 +110,7 @@ def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, per
     records, reentries, error, obs = [], [], None, None
     last_checks, last_state = {}, None
     done_frames = 0
+    stalled = False
     settle = max(1, task.spec.raw.get("expert", {}).get("settle_steps", 10) or 10)
     try:
         obs = env.reset(spec)
@@ -112,9 +125,13 @@ def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, per
                 error = _Reason.INVALID_STATE
                 break
             state = obs.step_state(env.joint_names)
+            if spec.mode is not None:
+                phase = records[-1].phase if records else None
+                state = _replace(state, signals={**state.signals, "stalled": stalled, f"phase:{phase}": True})
             checks = task.observe_checks(state, ctx)
             progress = tracker.update(checks)
             action = expert.act(obs, progress)
+            stalled |= bool(action.injected and spec.perturbation and spec.perturbation.type == "stall")
             if action.reentered:
                 tracker.rewind_from(action.resumed_stage)
             desired = action.q_target + noise[t]
@@ -142,7 +159,7 @@ def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, per
                 break
             try:
                 obs = env.step(target)
-                if perturber.due(progress, t):
+                if perturber.due(progress, t, phase=action.phase):
                     perturber.apply(env, obs)
                     obs = env.observe()
             except _SimulatedCrash:
@@ -193,6 +210,7 @@ class GenerationSummary:
 
 
 def _sidecar(spec, task, env, result, records, index, shard, base, git_commit):
+    task = task.for_episode(spec)
     objects = {}
     definitions = _episode_objects(task.spec, spec)
     for name, state in spec.objects.items():
@@ -212,6 +230,9 @@ def _sidecar(spec, task, env, result, records, index, shard, base, git_commit):
     if spec.physics or spec.expert_params:
         payload = spec.to_json()
         attempt.update({key: payload[key] for key in ("physics", "expert_params") if key in payload})
+    optional = {} if spec.mode is None else {"mode": spec.mode}
+    if "stack_order" in spec.goal:
+        optional["stack_order"] = list(spec.goal["stack_order"])
     return dict(schema_version=2, episode_index=index, num_frames=result.num_frames, fps=spec.fps,
                 task=spec.task, arm=spec.arm, scene=spec.scene, reference_frame=f"robot base link ({base})",
                 units="m", angle_units="rad", joint_names=list(env.joint_names), objects=objects,
@@ -225,7 +246,7 @@ def _sidecar(spec, task, env, result, records, index, shard, base, git_commit):
                 noise=spec.noise.to_json() if spec.noise else None,
                 attempt=attempt,
                 fingerprints=result.fingerprints.to_json(), appearance=dict(light_exposure=None, robot_color=None),
-                source=None, generator=dict(name="scripted_expert", git_commit=git_commit), legacy_v1=False)
+                source=None, generator=dict(name="scripted_expert", git_commit=git_commit), legacy_v1=False, **optional)
 
 
 def _summary(lines):
@@ -241,7 +262,16 @@ def _summary(lines):
 
 
 def run_generation(cfg, task_name, env, writer, *, expert_factory, mapping, spec_fn, git_commit="unknown"):
-    task = _task_for_scene(_load_task(task_name), cfg.scene, cfg.arm)
+    task = _load_task(task_name)
+    provenance = {}
+    raw = task.spec.raw
+    if raw.get("modes"):
+        modes = {name: {key: value for key, value in table.items() if key != "weight"}
+                 for name, table in raw["modes"].items()}
+        # Insertion order matters for mode, role, and object draws.
+        structure = _json.dumps({**raw, "modes": modes}, separators=(",", ":"), allow_nan=False)
+        provenance["task_mode_structure_sha256"] = _sha256(structure.encode()).hexdigest()
+    task = _task_for_scene(task, cfg.scene, cfg.arm)
     root = _Path(writer.root)
     arm, arm_dir = _load_arm_spec(cfg.arm)
     totals = {kind: getattr(cfg.quotas[task_name], kind.value) for kind in _KINDS}
@@ -253,7 +283,7 @@ def run_generation(cfg, task_name, env, writer, *, expert_factory, mapping, spec
                                arm_files_sha256={name: _file_sha256(arm_dir/name) for name in ("arm.toml", "kinematics.json")},
                                scene=cfg.scene, quotas={k.value: v for k, v in totals.items()},
                                holdout=dict(colors=list(task.spec.holdout.colors), counts=list(task.spec.holdout.counts)),
-                               created_at=_datetime.now(_timezone.utc).isoformat()))
+                               created_at=_datetime.now(_timezone.utc).isoformat(), **provenance))
     manifest = _Manifest(root / "meta" / "generation_manifest.jsonl")
     _reconcile(root, writer, manifest)
     old_lines = manifest.lines()
@@ -296,9 +326,11 @@ def run_generation(cfg, task_name, env, writer, *, expert_factory, mapping, spec
                     trajectories.add(result.fingerprints.traj_fp)
                 else:
                     writer.discard_episode()
+            episode = planned.spec
             line = _ManifestLine.from_result(result, shard=cfg.shard,
                                               perturbation=planned.spec.perturbation.type if planned.spec and planned.spec.perturbation else None,
-                                              wall_s=_time.perf_counter()-started)
+                                              wall_s=_time.perf_counter()-started, mode=episode.mode if episode else None,
+                                              cell=_spec_cell(episode) if episode and task_name == "stack_cubes" else None)
             manifest.append(line)
         if line.status is _Status.SKIPPED:
             skips[kind] += 1

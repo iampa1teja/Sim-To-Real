@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math as _math
+from itertools import pairwise as _pairwise
 from collections.abc import Mapping as _Mapping
 from types import MappingProxyType as _MappingProxyType
 from typing import Callable as _Callable
@@ -164,6 +165,43 @@ def _object_on_object(state, ctx, params):
                 and abs(position[2] - (support[2] + top + offset)) <= params.get("z_tol_m", 0.005))
 
 
+@register_predicate("tower")
+def _tower(state, ctx, params):
+    refs = params["objects"]
+    if refs == "all":
+        cubes = set()
+        for name in ctx.active:
+            width, depth, height = _dims(ctx.objects[name])
+            if width > 0 and width == depth == height:
+                cubes.add(name)
+        if not cubes <= state.objects.keys():
+            return False
+        names = sorted(cubes, key=lambda name: state.objects[name].position[2])
+    else:
+        names = [resolve_ref(ref, ctx) for ref in refs]
+    if len(names) < 2 or len(set(names)) != len(names):
+        return False
+    for lower, upper in _pairwise(names):
+        width = min(*_dims(ctx.objects[lower])[:2], *_dims(ctx.objects[upper])[:2])
+        if not _object_on_object(state, ctx, {"object": upper, "base": lower, "xy_tol_m": float(width) / 2}):
+            return False
+    return not _held(state, ctx, {"object": names[-1]})
+
+
+@register_predicate("objects_unchanged")
+def _objects_unchanged(state, ctx, params):
+    excluded = {resolve_ref(ref, ctx) for ref in params.get("exclude", ())}
+    return all(name in state.objects and _math.dist(state.objects[name].position, ctx.start[name].position)
+               <= params.get("tol_m", 0.008) for name in ctx.active - excluded)
+
+
+@register_predicate("unexpected_lift")
+def _unexpected_lift(state, ctx, params):
+    excluded = {resolve_ref(ref, ctx) for ref in params.get("exclude", ())}
+    return any(_object_lifted(state, ctx, {"object": name, "min_lift_m": params.get("min_lift_m", 0.01)})
+               for name in ctx.active - excluded)
+
+
 @register_predicate("wrong_object_stacked")
 def _wrong_object_stacked(state, ctx, params):
     target, base = (resolve_ref(params[ref], ctx) for ref in ("object", "base"))
@@ -188,6 +226,8 @@ def _held(state, ctx, params):
     name, position = _position(state, ctx, params["object"])
     if position is None:
         return False
+    if f"held:{name}" in state.signals:
+        return state.signals[f"held:{name}"]
     contact_signal = params.get("contact_signal")
     if contact_signal in state.signals:
         return state.signals[contact_signal]
@@ -241,7 +281,8 @@ def _any(state, ctx, params):
 _REQUIRED = {
     "object_lifted": ("object",), "held": ("object",), "object_displaced": ("object", "min_m"),
     "object_in_region": ("object", "region"), "objects_in_region": ("set", "region"),
-    "object_on_object": ("object", "base"), "wrong_object_stacked": ("object", "base", "set"),
+    "object_on_object": ("object", "base"), "tower": ("objects",),
+    "wrong_object_stacked": ("object", "base", "set"),
     "nested_in": ("object", "base", "max_rise_m"),
     "joint_near": ("joint", "value_rad"), "gap_near": ("value_m",), "signal": ("name",),
     "all": ("of",), "any": ("of",),
@@ -254,6 +295,10 @@ def _static_ref(ref, spec):
     if not isinstance(ref, str):
         raise _ConfigError(f"Invalid reference: {ref}")
     if ref.startswith("@goal."):
+        if spec.mode_object_set and not spec.roles and ref.startswith("@goal.stack_order."):
+            index = ref.rsplit(".", 1)[-1]
+            if index.isdecimal() and int(index) < spec.raw["start"]["count"][0]:
+                return
         if ref.split(".")[1] not in spec.raw.get("start", {}).get("goal", {}):
             raise _ConfigError(f"Unknown goal: {ref}")
     elif ref.startswith("@"):
@@ -286,6 +331,9 @@ class GenericTask(_Task):
             self._checks = {key: dict(value) for key, value in spec.raw.get("checks", {}).items()}
             if set(stages) - self._checks.keys():
                 raise _ConfigError("Every stage needs a check")
+            latched = spec.raw["stages"].get("latch_checks", [])
+            if not isinstance(latched, list) or any(name not in self._checks or name in stages for name in latched):
+                raise _ConfigError("latch_checks must list helper checks")
             for name, table in self._checks.items():
                 kind = table.get("check")
                 if kind not in PREDICATES:
@@ -307,6 +355,15 @@ class GenericTask(_Task):
                     _static_ref(table["region"], spec)
                 for ref in table.get("exclude", ()):
                     _static_ref(ref, spec)
+                if kind == "tower":
+                    refs = table["objects"]
+                    if refs == "all" and table.get("order") == "any":
+                        pass
+                    elif isinstance(refs, list) and len(refs) >= 2 and table.get("order", "ordered") == "ordered":
+                        for ref in refs:
+                            _static_ref(ref, spec)
+                    else:
+                        raise _ConfigError("Tower requires ordered references or all objects in any order")
                 for key in ("joint", "value_rad", "value_m"):
                     if isinstance(table.get(key), str) and table[key].startswith("@"):
                         _static_ref(table[key], spec)

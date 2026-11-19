@@ -142,6 +142,7 @@ class TaskSpec:
     roles: dict[str, str] = field(default_factory=dict)
     holdout: HoldoutSpec = field(default_factory=HoldoutSpec)
     instruction_templates: tuple[str, ...] = field(default_factory=tuple)
+    mode_object_set = None
 
     def __post_init__(self):
         if not isinstance(self.palette, _Palette):
@@ -154,6 +155,11 @@ class TaskSpec:
 
     def all_variants(self) -> list[str]:
         return list(self.variants)
+
+
+@dataclass(frozen=True)
+class _ModeTaskSpec(TaskSpec):
+    mode_object_set: str = field(kw_only=True)
 
 
 def load_task_spec(name: str | None = None) -> TaskSpec:
@@ -276,6 +282,19 @@ def _load_v2(spec):
         raise _ConfigError(f"{spec.task_dir}: {exc}") from exc
 
 
+def load_mode_spec(spec, table, count):
+    """Compile a mode/count combination using the shared task definitions."""
+    if len(spec.object_sets) != 1:
+        raise _ConfigError("Task modes require one shared object set")
+    raw = {key: value for key, value in spec.raw.items() if key != "modes"}
+    raw.update({key: value for key, value in table.items() if key not in ("weight", "count", "by_count")})
+    raw.update(table.get("by_count", {}).get(str(count), {}))
+    raw["start"] = {**spec.raw.get("start", {}), "count": [count, count]}
+    original = {name: obj for name, obj in spec.objects.items() if "set" not in obj.params}
+    return _load_v2(_ModeTaskSpec(spec.name, spec.task_dir, spec.instruction, spec.variants,
+                                  spec.default_variant, original, raw, mode_object_set=next(iter(spec.object_sets))))
+
+
 def _freeze_value(value):
     if isinstance(value, _Mapping):
         return _MappingProxyType({key: _freeze_value(item) for key, item in value.items()})
@@ -334,7 +353,8 @@ class Outcome:
 
 
 class StageTracker:
-    def __init__(self, stages: _Sequence[str], hold_until: _Mapping[str, str] = {}, *, hold_grace_steps: int = 0):
+    def __init__(self, stages: _Sequence[str], hold_until: _Mapping[str, str] = {}, *, hold_grace_steps: int = 0,
+                 latch_checks: _Sequence[str] = ()):
         self._stages, self._hold = tuple(stages), dict(hold_until)
         if any(s not in self._stages or h not in self._stages for s, h in self._hold.items()):
             raise ValueError("hold_until must name known stages")
@@ -343,6 +363,7 @@ class StageTracker:
         self._hold_grace_steps = hold_grace_steps
         self._hold_misses = dict.fromkeys(self._stages, 0)
         self._ever = dict.fromkeys(self._stages, False)
+        self._evidence = dict.fromkeys(latch_checks, False)
         self._current = dict(self._ever)
         self._frame = 0
         self.stage_index = self.furthest_index = -1
@@ -355,6 +376,8 @@ class StageTracker:
             value = bool(checks.get(stage, False))
             self._ever[stage] |= value
             self._current[stage] |= value
+        for name in self._evidence:
+            self._evidence[name] |= bool(checks.get(name, False))
         regressed = None
         for i, stage in enumerate(self._stages):
             hold = self._hold.get(stage)
@@ -395,7 +418,7 @@ class StageTracker:
             self._hold_misses[stage] = 0
 
     def flags(self) -> dict[str, bool]:
-        return dict(self._ever)
+        return {**self._ever, **self._evidence}
 
     @property
     def furthest_stage(self) -> str | None:
@@ -413,6 +436,16 @@ class Task(ABC):
     @property
     def instruction(self) -> str:
         return self.spec.instruction
+
+    def for_episode(self, spec):
+        return self
+
+    def episode_tasks(self):
+        return (self,)
+
+    @property
+    def max_episode_steps(self):
+        return max(task.spec.raw.get("expert", {}).get("max_steps", 600) for task in self.episode_tasks())
 
     def gym_id(self, variant: str | None = None) -> str:
         variant = variant or self.spec.default_variant
@@ -445,8 +478,9 @@ class Task(ABC):
         return self.observe(state)
 
     def make_tracker(self) -> StageTracker:
-        grace = self.spec.raw.get("stages", {}).get("hold_grace_steps", 0)
-        return StageTracker(self.stages, self.hold_until, hold_grace_steps=grace)
+        options = self.spec.raw.get("stages", {})
+        return StageTracker(self.stages, self.hold_until, hold_grace_steps=options.get("hold_grace_steps", 0),
+                            latch_checks=options.get("latch_checks", ()))
 
     @property
     def hold_until(self) -> dict[str, str]:
@@ -474,7 +508,7 @@ class Task(ABC):
 
     def outcome(self, tracker: StageTracker, final_checks: _Mapping[str, bool], final_state: StepState) -> Outcome:
         flags = tracker.flags()
-        flags.update({key: bool(value) for key, value in final_checks.items() if key not in self.stages})
+        flags.update({key: bool(value) for key, value in final_checks.items() if key not in flags})
         holding = bool(final_checks.get("holding", final_state.signals.get("holding", False)))
         success = self.is_success(flags)
         if self.spec.raw.get("stages", {}).get("success_requires_final", True):
