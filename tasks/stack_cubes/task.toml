@@ -385,6 +385,7 @@ order = "any"
 
 [task.modes.tower.expert]
 align_held = true
+align_held_height = true
 speed_scale = { range = [0.6, 0.7] }
 max_steps = 1650
 steps = [
@@ -601,6 +602,7 @@ objects = [
 
 [task.modes.all.expert]
 align_held = true
+align_held_height = true
 speed_scale = { range = [0.6, 0.7] }
 max_steps = 1650
 steps = [

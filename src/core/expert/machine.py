@@ -79,6 +79,14 @@ class ScriptedExpert:
         self._program = _replace(base, steps=tuple(steps), objects=_episode_objects(base, spec))
         self._speed_scale = spec.expert_params.get("speed_scale", base.speed_scale)
         self._max_step = self._base_max_step * self._speed_scale
+        self._regrasp_rad = self._grip.open_rad
+        if spec.mode is not None:
+            opening = next((step.params["max_gap_m"] for step in steps
+                            if step.skill == "set_gripper" and step.params["gap_m"] == "open"
+                            and "max_gap_m" in step.params), None)
+            if opening is not None:
+                self._regrasp_rad = self._grip.angle_from_gap(
+                    min(opening, self._grip.gap_from_angle(self._grip.open_rad)))
         self._spec, self._q = spec, _np.array(obs.q, dtype=float, copy=True)
         self._blind = spec.expert_mode == "blind"
         self._poses = {name: state.pose for name, state in obs.objects.items() if state.active}
@@ -471,7 +479,7 @@ class ScriptedExpert:
             state["carrot"] = _cartesian_waypoint(state["carrot"], self._goal(), speed / self._fps)
             desired = self._ik(state["carrot"], self._orientation())
             if kind == "grasp" and not self._blind and self.reentries:
-                desired[self._grip.index] = self._grip.open_rad
+                desired[self._grip.index] = self._regrasp_rad
         return desired
 
     def _reenter(self, obs, progress, stage=None):
@@ -522,7 +530,9 @@ class ScriptedExpert:
         detect = not self._blind and len(self.reentries) < self._program.max_retries
         resume_stage = None
         if self._spec.mode is not None:
-            if "reached_2" in self._stages and (progress.regressed_stage == "stacked_1"
+            lower_level_lost = (progress.regressed_stage in ("grasped_2", "stacked_2")
+                                and progress.satisfied.get("still_stacked_1") is False)
+            if "reached_2" in self._stages and (progress.regressed_stage == "stacked_1" or lower_level_lost
                                                or support_shifted and self.phase == "place_2"):
                 resume_stage = "reached_1"
             elif progress.regressed_stage in ("lifted", "over_base") and not progress.satisfied.get("holding"):

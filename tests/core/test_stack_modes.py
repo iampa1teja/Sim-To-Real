@@ -10,7 +10,7 @@ from core.generate.fake_env import FakeEnv
 from core.generate.fingerprint import near_key, scenario_key, spec_fp
 from core.generate.loop import make_expert_factory, make_spec_fn, run_episode
 from core.generate.plan import attempt_seed
-from core.generate.protocols import AttemptStatus, EpisodeSpec, Kind
+from core.generate.protocols import AttemptStatus, EpisodeSpec, Kind, StageProgress
 from core.generate.seeds import rng_for
 from core.tasks.base import CheckContext, ObjectSpec, Pose, StepState
 from core.tasks.loader import load_task
@@ -126,6 +126,18 @@ class StackModeTests(unittest.TestCase):
                               start={**ctx.start, "extra": extra_pose})
             checks = variant.observe_checks(StepState(poses, Pose((0, 0, 0.2)), 0.05, {}), context)
             self.assertEqual(checks["tower_any_order"], expected)
+
+    def test_tower_rebuilds_lower_level_when_both_levels_are_lost(self):
+        spec = next(s for s in map(self.spec, range(300)) if s.mode == "tower")
+        env = FakeEnv(self.task, self.rig.chain, self.rig.gripper)
+        obs = env.reset(spec)
+        expert = self.expert(spec)
+        expert.reset(spec, obs)
+        level = self.task.for_episode(spec).stages.index("reached_2")
+        progress = StageProgress(0, level, level, {"still_stacked_1": False}, "grasped_2")
+        action = expert.act(obs, progress)
+        self.assertTrue(action.reentered)
+        self.assertEqual(action.resumed_stage, "reached_1")
 
     def test_nominal_expert_succeeds_in_each_mode(self):
         consumed, accepted = Counter(), Counter()
