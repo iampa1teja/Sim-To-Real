@@ -2,6 +2,7 @@
 
 Wire format (see client.py):
   request  = {"state": float32 (6,), "images": {camera: uint8 (H, W, 3)}, "instruction": str}
+  optional "joint_names": [str] (any joint count; two arms are left_*/right_*, see joint_groups.py)
   response = {"actions": float32 (T, 6)}  absolute joint targets, full model chunk
 GR00T's own input format (batch and time dims, split arm/gripper state) is built here, so the
 simulator and the real robot clients stay model-agnostic.
@@ -16,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from joint_groups import join_actions, split_state
 from policy_server.contract import ServerPolicy
 
 DEFAULT_EMBODIMENT_TAG = "NEW_EMBODIMENT"
@@ -25,11 +27,16 @@ LANGUAGE_KEY = "annotation.human.task_description"
 def build_observation(request: dict[str, Any]) -> dict[str, Any]:
     """Turn a plugin request into the (B=1, T=1, ...) observation Gr00tPolicy expects."""
     state = np.asarray(request["state"], dtype=np.float32)
-    if state.shape != (6,):
-        raise ValueError(f"state must have shape (6,), got {state.shape}")
+    names = request.get("joint_names")
+    if names is not None:
+        state_groups = split_state(state, list(names))
+    else:
+        if state.shape != (6,):
+            raise ValueError(f"state must have shape (6,), got {state.shape}")
+        state_groups = {"single_arm": state[None, None, :5], "gripper": state[None, None, 5:6]}
     return {
         "video": {name: np.asarray(image)[None, None, ...] for name, image in request["images"].items()},
-        "state": {"single_arm": state[None, None, :5], "gripper": state[None, None, 5:6]},
+        "state": state_groups,
         "language": {LANGUAGE_KEY: [[request.get("instruction", "")]]},
     }
 
@@ -101,6 +108,9 @@ class Gr00tN17ServerPolicy(ServerPolicy):
         if self.policy is None:
             raise RuntimeError("policy not loaded")
         action, _info = self.policy.get_action(build_observation(request))
+        names = request.get("joint_names")
+        if names is not None:
+            return {"actions": join_actions(action, list(names))}
         return {"actions": decode_action(action)}
 
     def info(self) -> dict:
