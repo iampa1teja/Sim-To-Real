@@ -4,7 +4,7 @@ Isaac Lab 3.0 reads the authored OpenCV pinhole intrinsics (fx, fy, cx, cy) nati
 (Camera._read_authored_opencv_intrinsics), so v1's _update_intrinsic_matrices override is gone
 (3.0 no longer calls that method). apply_opencv_intrinsics authors cx and cy with +0.5 for RTX's
 half-pixel sampling, so the K Isaac reports is 0.5 px off the measured K in cx and cy.
-Rendering is unaffected; read the measured K from real_setup.json if you need it.
+Rendering is unaffected; read the measured K from scene.toml if you need it.
 """
 from isaaclab.sensors import TiledCamera
 from isaaclab.sim import PinholeCameraCfg

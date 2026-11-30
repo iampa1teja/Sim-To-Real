@@ -1,0 +1,38 @@
+# Test fixture: two arms on a small empty table (arm type so101 from the repo arms/ folder).
+[scene]
+name = "fx_two_arm"
+description = "Two-arm test scene."
+kind = "empty_table"
+
+[scene.table]
+size_m = [1.0, 0.6]
+height_m = 0.7
+position = [0.0, 0.1]           # mirror plane is y = 0.1
+
+[[scene.arms]]
+id = "left"
+type = "so101"
+mirror_of = "right"
+table_z_m = 0.01                # explicit keys on the mirrored arm win
+
+[[scene.arms]]
+id = "right"
+type = "so101"
+position = [-0.2, -0.1, 0.7]
+yaw_deg = 20.0
+table_z_m = 0.0
+
+[scene.arms.home_joints]
+Rotation = 0.0
+Pitch = -0.5
+Elbow = 0.1
+Wrist_Pitch = 1.2
+Wrist_Roll = 0.0
+Jaw = -0.1
+
+[scene.cameras.room]
+position = [0.8, 0.0, 1.4]
+target = [0.0, 0.0, 0.7]
+focal_length = 20.0
+width = 640
+height = 480

@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import call, patch
 
+from core.scenes import load_setup
 from core.utils.recording_alignment import (
     MARKER,
-    SETUP_PATH,
     RecordingAlignmentError,
     recording_contract,
 )
@@ -142,7 +142,7 @@ class RecordingRootsTests(unittest.TestCase):
 
 class RecordingCalibrationIdentityTests(unittest.TestCase):
     def contract(self, *, follower="follower-one", leader="leader-one"):
-        setup = json.loads(SETUP_PATH.read_text())
+        setup = load_setup()
         selection = SimpleNamespace(
             mapping=setup["sim_joint_mapping"],
             provenance={

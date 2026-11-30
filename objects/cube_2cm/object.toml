@@ -1,0 +1,14 @@
+[object]
+id = "cube_2cm"
+description = "20 mm PLA cube (red), matching the v4 pick-and-place cube."
+kind = "primitive"
+material = "pla"
+color = [0.8, 0.05, 0.05]
+origin = "center"
+
+[object.shape]
+type = "box"
+size = [0.02, 0.02, 0.02]
+
+[object.collision]
+approximation = "primitive"

@@ -5,14 +5,17 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from core.arms.spec import ARM_NAME, arms_dir  # noqa: F401  (ARM_NAME re-exported)
 from core.paths import repo_dir as _repo_dir  # noqa: F401  (kept for existing imports)
-from core.scenes import SCENE_NAME, load_setup, scene_dir  # noqa: F401
+from core.scenes import SCENE_NAME, load_scene, load_setup, scene_dir  # noqa: F401
 
-# Measured room: real_setup.json, textures/ and usd/digital_twin.usdz live in scenes/<scene>/.
+# Measured room: scene.toml, textures/ and the room USD live in scenes/<scene>/.
 ASSET_DIR = scene_dir()
 # Arm-specific visuals (the real wrist camera mount) live with the arm.
 ARM_USD_DIR = arms_dir() / ARM_NAME / "usd"
+SCENE = load_scene()
 SETUP = load_setup()
-DEFAULT_SETUP_USDZ = str(ASSET_DIR / "usd" / "digital_twin.usdz")
+# Room USD paths come from scene.toml (room_usd, room_usd_runtime); empty when the scene has none.
+DEFAULT_SETUP_USDZ = str(SCENE.room_usd_path or "")
+ROOM_USD_RUNTIME = str(SCENE.room_usd_runtime_path or "")
 
 
 def quaternion_tuple(rotation):
@@ -27,6 +30,15 @@ def robot_rotation():
     return quaternion_tuple(yaw * tilt)
 
 
+def _table_long_axis():
+    """The table's long edge in the world frame, from scene.toml (cameras.room.table_long_axis)."""
+    axis = SCENE.room_camera.get("table_long_axis") or SCENE.appearance.get("table_uv_frame", {}).get("u_axis")
+    if axis is None:
+        raise KeyError(f"scenes/{SCENE.name}/scene.toml: [scene.cameras.room] needs table_long_axis "
+                       "(or euler_degrees) to orient the room camera")
+    return axis
+
+
 def camera_rotation():
     camera = SETUP["realsense"]
     if "euler_degrees" in camera:
@@ -37,8 +49,8 @@ def camera_rotation():
                     * Gf.Rotation(Gf.Vec3d(0, 0, 1), z))
         return quaternion_tuple(rotation)
     forward = (Gf.Vec3d(*camera['target']) - Gf.Vec3d(*camera['position'])).GetNormalized()
-    # Match the nearly horizontal table edge in the Cheese reference.
-    table_long = Gf.Vec3d(0.996801706, 0.079914694, 0.00263459).GetNormalized()
+    # Match the nearly horizontal table edge; the axis is scene.toml's cameras.room.table_long_axis.
+    table_long = Gf.Vec3d(*_table_long_axis()).GetNormalized()
     right = (-table_long + Gf.Dot(table_long, forward) * forward).GetNormalized()
     up = Gf.Cross(right, forward).GetNormalized()
     transform = Gf.Matrix4d().SetLookAt(

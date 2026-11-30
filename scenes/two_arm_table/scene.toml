@@ -1,0 +1,90 @@
+# Two SO-101 arms side by side on one long edge of a 1.2 x 0.8 m table, facing across it.
+# No scanned room: the env builds a procedural table. Joint names, LeRobot names and wrist cameras of the
+# two arms are prefixed "left_" / "right_" (left_shoulder_pan ... right_gripper).
+# World frame: +x points across the table (the way the arms face), +y is to the arms' left, z up.
+# The left arm is the right arm mirrored across the table's x-z plane until it is measured.
+
+[scene]
+name = "two_arm_table"
+description = "Two SO-101 arms on one long edge of an empty table, mirrored poses (not yet measured)."
+kind = "empty_table"
+env_cfg = "sim.envs.scene_env_cfg:SceneEnvCfg"
+
+[scene.table]
+size_m = [0.8, 1.2]             # x (across, the short side), y (the long edge the arms stand on)
+height_m = 0.75                 # tabletop z in the world frame
+position = [0.0, 0.0]           # tabletop centre x, y; the mirror plane of mirror_of
+color = [0.6, 0.6, 0.6]
+
+[[scene.arms]]
+id = "left"
+type = "so101"
+mirror_of = "right"             # position y mirrored across table.position[1], yaw negated; other keys copied
+
+[[scene.arms]]
+id = "right"
+type = "so101"
+position = [-0.3, -0.3, 0.75]   # base link origin, on the table near the long edge
+yaw_deg = 0.0                   # base +x points across the table
+table_normal = [0.0, 0.0, 1.0]
+mount_correction_m = [0.0, 0.0, 0.0]
+table_z_m = 0.0                 # the base sits on the tabletop
+
+[scene.arms.home_joints]        # arms/so101 [arm.initial_state.joint_positions]
+Rotation = -0.2736
+Pitch = -0.6109
+Elbow = -0.0745
+Wrist_Pitch = 1.5148
+Wrist_Roll = -0.0326036732
+Jaw = -0.1465
+
+# Wrist camera copied from scenes/rpd_meeting_room (pose relative to the gripper link).
+[scene.arms.wrist_camera]
+position = [0.00499998298523849, 0.07067375346625575, -0.00024107978488254345]
+euler_degrees = [-25.016428530741678, -2.250973161482275, 2.1533965014050986]
+focal_length = 18.14756233630291
+horizontal_aperture = 20.955
+vertical_aperture = 15.71625
+width = 640
+height = 480
+
+[scene.arms.wrist_camera.calibration]
+source = "User manual tuner pick visual_matching/work/wrist-cam/manual_20261002T090057_786875Z.json (fov 60 deg, cx 315.6, cy 230.2, k1 0.164; pose = CAD seat + [2.5,-0.9,-3.0] mm, local [0,-2.95,1] deg). Geometry frozen by user; jaw-IoU gate waived (gripper sim/real calibration mismatch)."
+fx = 554.2562584220408
+fy = 554.2562584220408
+cx = 315.6
+cy = 230.2
+coeffs = [0.16400000000000003, 0.0, 0.0, 0.0, 0.0]
+model = "opencv_forward_brown_conrady"
+convention = "OpenCV forward radial rd = ru*(1 + k1*ru^2), integer pixel centres (apply_opencv_intrinsics adds the RTX +0.5)"
+
+[scene.cameras.room]
+position = [0.9, 0.0, 1.5]
+target = [0.0, 0.0, 0.75]
+table_long_axis = [0.0, 1.0, 0.0]
+focal_length = 20.0
+horizontal_aperture = 21.126721118736548
+vertical_aperture = 15.84504083905241
+width = 640
+height = 480
+
+[scene.viewer]
+eye = [1.6, -1.6, 1.6]
+lookat = [0.0, 0.0, 0.8]
+
+[scene.lighting]
+position = [0.0, 0.0, 2.6]
+target = [0.0, 0.0, 0.75]
+length = 1.2
+diffuser_width = 0.06
+intensity = 150000.0
+color = [1.0, 1.0, 1.0]
+
+[scene.appearance]
+robot_beige = [0.63, 0.72, 0.58]
+motor_charcoal = [0.028, 0.03, 0.032]
+wrist_mount_yellow = [0.95, 0.64, 0.018]
+robot_plastic_roughness = 0.68
+motor_roughness = 0.72
+wrist_mount_roughness = 0.6
+ambient_intensity = 0.4

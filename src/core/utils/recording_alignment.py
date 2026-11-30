@@ -3,26 +3,36 @@ import json
 import math 
 from pathlib import Path
 
-from ..arms.spec import load_arm_spec
-from ..arms.joint_calibration import resolve_calibration
-from ..scenes import setup_path
+from ..arms.joint_calibration import arm_constants, resolve_calibration
+from ..scenes import load_setup, setup_path
 
-_ARM, _ = load_arm_spec()
-_LEROBOT = _ARM["lerobot"]
-FOLLOWER_JOINTS = tuple(_LEROBOT["names"])
-FOLLOWER_CALIBRATION_DIR = _LEROBOT["follower_calibration_dir"]
-LEADER_CALIBRATION_DIR = _LEROBOT["leader_calibration_dir"]
-SETUP_PATH = setup_path()
 MARKER = "meta/recording_alignment.json"
+
+# Backward-compatible module constants for the selected arm/scene, computed on first access (not at import).
+_LAZY_CONSTANTS = {
+    "FOLLOWER_JOINTS": "follower_joints", "FOLLOWER_CALIBRATION_DIR": "follower_calibration_dir",
+    "LEADER_CALIBRATION_DIR": "leader_calibration_dir",
+}
+
+
+def __getattr__(name):
+    if name in _LAZY_CONSTANTS:
+        globals()[name] = getattr(arm_constants(), _LAZY_CONSTANTS[name])
+        return globals()[name]
+    if name == "SETUP_PATH":
+        globals()[name] = setup_path()
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class RecordingAlignmentError(ValueError):
     """An existing dataset cannot be resumed with the selected calibration."""
 
 
-def recording_contract(*, follower_id, leader_id, setup=None, calibration_selection=None):
-    setup = json.loads(SETUP_PATH.read_text()) if setup is None else setup
-    selection = calibration_selection or resolve_calibration(setup=setup)
+def recording_contract(*, follower_id, leader_id, setup=None, calibration_selection=None, arm=None, scene=None):
+    """The alignment contract of a recording for ``arm`` (type) in ``scene`` (default: the selected ones)."""
+    setup = load_setup(scene) if setup is None else setup
+    selection = calibration_selection or resolve_calibration(setup=setup, arm=arm, scene=scene)
     resolved = setup["sim_joint_mapping_source"].get("wrist_roll_fit_status") == "verified"
     calibration = {key: setup[key] for key in ("sim_joint_mapping", "sim_joint_mapping_source", "runtime_joint_limits")}
     if selection.provenance["explicit_selection"]:
@@ -37,7 +47,7 @@ def recording_contract(*, follower_id, leader_id, setup=None, calibration_select
         "version": 3, "follower_id": follower_id, "leader_id": leader_id,
         "calibration_sha256": hashlib.sha256(json.dumps(calibration, sort_keys=True).encode()).hexdigest(),
         "start_sync": "follower_state", "roll_resolved": resolved,
-        "synced_joints": list(FOLLOWER_JOINTS),
+        "synced_joints": list(arm_constants(arm).follower_joints),
         "wrist_rezero": False, "recorded_action": "unshifted_leader",
         "wrist_roll_zero_offset_degrees": source["wrist_roll_zero_offset_degrees"],
         "roll_zero_measurement": "verified constant" if resolved else "unmeasured constant",

@@ -1,0 +1,17 @@
+[object]
+id = "tray_small"
+description = "ABS tray 120 x 80 x 20 mm, 3 mm wall and floor."
+kind = "extrude"
+material = "abs"
+color = [0.85, 0.85, 0.8]
+origin = "bottom"
+
+[object.extrude]
+outline = [[-0.06, -0.04], [0.06, -0.04], [0.06, 0.04], [-0.06, 0.04]]
+height = 0.02
+wall = 0.003
+floor = 0.003
+
+[object.collision]
+approximation = "convex_decomposition"
+max_parts = 16

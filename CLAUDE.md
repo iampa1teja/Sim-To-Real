@@ -41,7 +41,7 @@ CLI (`./s2r` = `PYTHONPATH=src python3 -m cli`):
 ### Arm, scene and task are data
 
 - `arms/<arm>/arm.toml` holds links, joints, actuators, LeRobot names, `[arm.kinematics]`, `[arm.gripper]`, `[arm.expert]` and `[arm.workspace]`. `kinematics.json` beside it is generated in the container by `s2r arm-kinematics` and committed.
-- `scenes/<scene>/scene.toml` names the env cfg class. `real_setup.json` holds the measured room, cameras, joint mapping and limits.
+- `scenes/<scene>/scene.toml` is the only source for a scene (v5): kind, table or scanned room, the `[[scene.arms]]` list (id, type, pose, mount correction, home joints, wrist camera, joint mapping, limits), room camera, lighting, appearance. `core.scenes.load_scene()` returns a `SceneConfig`; `load_setup()` returns the old `real_setup.json` dict for one-arm scenes only. A scene with no `[[scene.arms]]` still loads from its setup JSON as one arm `main`. `scenes/_template/` is the starting point.
 - `tasks/<task>/` contains:
   - `task.toml`: all task behaviour and tuning values.
   - Nothing else for a data-driven task. With no `__init__.py`, `core.tasks.loader.load_task` builds `ModeTask` (when `[task.modes]` exists) or `GenericTask`. `[task.variants]` value `"generic"` means `sim.envs.generic_task_cfg:apply_<variant>`.

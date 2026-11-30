@@ -10,7 +10,7 @@ The previous code, with its full history, is on branch [`v1`](../../tree/v1).
 s2r                     CLI launcher (PYTHONPATH=src python3 -m cli)
 pyproject.toml          packages cli, core, sim (src/) and the console scripts
 arms/<arm>/             arm.toml (links, joints, actuators, LeRobot names), usd/
-scenes/<scene>/         scene.toml (env_cfg entry point), real_setup.json (measured room + cameras), usd/
+scenes/<scene>/         scene.toml (arms, room, cameras, lighting, mapping), usd/
 tasks/<task>/           task.toml (plus __init__.py/env_cfg.py only for pick_place_cube), mdp.py, eval.py, benchmark.py,
                         eval_sets/*.json
 configs/teleop/         lerobot_agent YAMLs (sim_only, paired_real)

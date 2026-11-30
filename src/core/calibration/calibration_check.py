@@ -248,7 +248,7 @@ def summarize(path, thresholds=None, *, allow_empty=False, write=True):
                   notes=["Exclusion counts overlap; startup window frames count as moving/unknown.",
                          "Slope near 0 is consistent with a constant gap; near -2 suggests sign inversion; "
                          "other slopes suggest span/scale mismatch. Insufficient angle coverage gives null slope.",
-                         "Gripper is separate: its closed anchor is unresolved in real_setup.json."])
+                         "Gripper is separate: its closed anchor is unresolved in scene.toml."])
     if write:
         Path(str(path) + ".summary.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         write_markdown(result, Path(str(path) + ".summary.md"))

@@ -216,7 +216,7 @@ def build_parser():
     parser.add_argument("--follower_port", default=env("ROBOT_PORT"))
     parser.add_argument("--follower_id", default=env("ROBOT_ID"))
     parser.add_argument("--calibration_file", help="Explicit follower mapping and hardware JSON; "
-                        "default mapping is the scene's real_setup.json; follower_id selects the hardware file")
+                        "default mapping is the scene's scene.toml; follower_id selects the hardware file")
     parser.add_argument("--camera_gripper", default=env("CAMERA_GRIPPER"))
     parser.add_argument("--camera_external", default=env("CAMERA_EXTERNAL"))
     parser.add_argument("--camera_width", type=int, default=int(env("CAMERA_WIDTH", "640")))

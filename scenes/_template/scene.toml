@@ -1,0 +1,90 @@
+# Scene template (v5). scene.toml is the only source for a scene: geometry, arms, cameras, lighting,
+# appearance and joint mapping. Copy this folder to scenes/<name>/ and fill it in.
+# Units: metres, degrees only in keys ending _deg / _degrees, colours linear RGB 0..1.
+# TOML has no null: leave a key out to mean "not set" (readers treat a missing key as None).
+# A legacy scene (scene.toml with `setup = "real_setup.json"` and no [[scene.arms]]) still loads as one arm.
+
+[scene]
+name = "_template"
+description = "What this scene is and how it was measured."
+kind = "empty_table"            # "scanned_room" (room_usd required) or "empty_table" (procedural table)
+# room_usd = "usd/digital_twin.usdz"          # scanned_room only
+# room_usd_runtime = "usd/digital_twin_room.usda"
+env_cfg = "sim.envs.scene_env_cfg:SceneEnvCfg"   # default; one class builds any scene from this file
+# generation_mjwarp_impratio = 10.0           # optional solver override for generation
+
+# Procedural table (empty_table scenes; scanned rooms may set it to override the measured tabletop).
+[scene.table]
+size_m = [1.2, 0.8]             # x, y
+height_m = 0.75                 # tabletop z in the world frame
+position = [0.0, 0.0]           # tabletop centre x, y in the world frame
+color = [0.6, 0.6, 0.6]
+
+# One entry per arm. One arm: id "main", joint and camera names are unprefixed (v4-compatible).
+# Two or more arms: ids must be unique ("left", "right"); every joint name, LeRobot name and
+# wrist camera gets the prefix "<id>_" (left_shoulder_pan, right_wrist ...).
+[[scene.arms]]
+id = "main"
+type = "so101"                  # folder under arms/
+position = [0.0, -0.25, 0.75]   # base link origin in the world frame
+yaw_deg = 90.0
+table_normal = [0.0, 0.0, 1.0]  # base tilt: the mount aligns +Z with this normal
+mount_correction_m = [0.0, 0.0, 0.0]
+table_z_m = 0.0                 # tabletop height in this arm's base frame (was generation_table_z_m.<arm>)
+# workspace = "arm"             # default: the [arm.workspace] of the arm type
+# mirror_of = "left"            # optional: copy pose of another arm mirrored across the table's x-z plane
+
+[scene.arms.home_joints]        # USD joint names of the arm type, radians
+Rotation = 0.0
+Pitch = -1.57
+Elbow = 1.45
+Wrist_Pitch = 0.95
+Wrist_Roll = 0.0
+Jaw = -0.15
+
+[scene.arms.wrist_camera]       # pose relative to the arm's gripper link
+position = [0.005, 0.0707, -0.0002]
+euler_degrees = [-25.0, -2.25, 2.15]
+focal_length = 18.15
+horizontal_aperture = 20.955
+vertical_aperture = 15.716
+width = 640
+height = 480
+# [scene.arms.wrist_camera.calibration] / .response : as for the room camera
+
+# Optional per-arm mapping between sim radians and LeRobot raw units (was sim_joint_mapping),
+# and runtime limits (was runtime_joint_limits). Keyed by LeRobot joint name, unprefixed.
+# [scene.arms.joint_mapping.shoulder_pan]
+# joint_min = -116.3
+# joint_max = 119.8
+# [scene.arms.runtime_joint_limits.shoulder_pan]
+# joint_min = -112.9
+# joint_max = 110.0
+
+# Cameras that are not on an arm. One room camera is the convention.
+[scene.cameras.room]
+position = [1.0, 0.0, 1.4]
+target = [0.0, 0.0, 0.75]
+focal_length = 20.0
+horizontal_aperture = 21.13
+vertical_aperture = 15.85
+width = 640
+height = 480
+
+[scene.viewer]
+eye = [1.8, -1.8, 1.85]
+lookat = [0.0, 0.0, 0.8]
+
+[scene.lighting]
+intensity = 1000.0
+# full fitted-light tables as in scenes/rpd_meeting_room/scene.toml
+
+[scene.appearance]
+robot_beige = [0.63, 0.72, 0.58]
+ambient_intensity = 0.4
+
+# Objects from objects/<id>/ placed in the scene (static props; task objects come from task.toml).
+# [[scene.objects]]
+# id = "tray_small"
+# position = [0.1, 0.0, 0.76]
+# yaw_deg = 0.0

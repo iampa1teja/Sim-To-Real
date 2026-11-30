@@ -15,9 +15,10 @@ def joint_name_pairs(spec=None):
     return tuple(zip(lerobot_names, usd_names))
 
 
-def runtime_joint_limits(setup=None, *, arm=None):
+def runtime_joint_limits(setup=None, *, arm=None, scene=None):
+    """Validated runtime limits (degrees) of ``arm`` (type) in ``scene``; both default to the selected ones."""
     if setup is None:
-        setup = load_setup()
+        setup = load_setup(scene)
     names = tuple(load_arm_spec(arm)[0]["lerobot"]["names"])
     arms = setup.get("arms", {})
     block = arms.get(arm or _spec.ARM_NAME, setup) if isinstance(arms, _Mapping) else setup

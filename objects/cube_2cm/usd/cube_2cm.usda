@@ -1,0 +1,75 @@
+#usda 1.0
+(
+    defaultPrim = "cube_2cm"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "cube_2cm" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+)
+{
+    float3[] extent = [(-0.01, -0.01, -0.01), (0.01, 0.01, 0.01)]
+    bool physics:rigidBodyEnabled = true
+    float physics:mass = 0.00992
+    point3f physics:centerOfMass = (0, 0, 0)
+
+    def Mesh "Visual" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        point3f[] points = [(-0.01, -0.01, -0.01), (-0.01, -0.01, 0.01), (-0.01, 0.01, -0.01), (-0.01, 0.01, 0.01), (0.01, -0.01, -0.01), (0.01, -0.01, 0.01), (0.01, 0.01, -0.01), (0.01, 0.01, 0.01)]
+        int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        int[] faceVertexIndices = [1, 3, 0, 4, 1, 0, 0, 3, 2, 2, 4, 0, 1, 7, 3, 5, 1, 4, 5, 7, 1, 3, 7, 2, 6, 4, 2, 2, 7, 6, 6, 5, 4, 7, 5, 6]
+        normal3f[] normals = [(-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+        color3f[] primvars:displayColor = [(0.8, 0.05, 0.05)]
+        rel material:binding = </cube_2cm/Looks/Material>
+    }
+
+    def Cube "Collision_00" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+    )
+    {
+        double size = 1
+        bool physics:collisionEnabled = true
+        double3 xformOp:translate = (0, 0, 0)
+        float xformOp:rotateZ = 0
+        float xformOp:rotateY = 0
+        float xformOp:rotateX = 0
+        float3 xformOp:scale = (0.02, 0.02, 0.02)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:rotateY", "xformOp:rotateX", "xformOp:scale"]
+        token visibility = "invisible"
+        rel material:binding:physics = </cube_2cm/PhysicsMaterial> (
+            bindMaterialAs = "weakerThanDescendants"
+        )
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Material"
+        {
+            token outputs:surface.connect = </cube_2cm/Looks/Material/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.05, 0.05)
+                float inputs:roughness = 0.6
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+    }
+
+    def Material "PhysicsMaterial" (
+        prepend apiSchemas = ["PhysicsMaterialAPI"]
+    )
+    {
+        float physics:staticFriction = 0.5
+        float physics:dynamicFriction = 0.4
+        float physics:restitution = 0.1
+    }
+}

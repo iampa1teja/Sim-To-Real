@@ -23,6 +23,9 @@ host = [
     "pytest",
     "scipy",
     "pyyaml",
+    "trimesh",
+    "shapely",
+    "mapbox-earcut",
 ]
 
 [tool.setuptools.packages.find]

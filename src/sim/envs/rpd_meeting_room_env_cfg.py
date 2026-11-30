@@ -32,7 +32,7 @@ from sim.scene.calibrated_camera import CalibratedPinholeCameraCfg, CalibratedTi
 from sim.scene.calibrated_viewport_cfg import CalibratedKitVisualizerCfg
 from sim.scene.contact_materials import bind_contact_material
 from sim.scene.real_setup import (
-    DEFAULT_SETUP_USDZ, SETUP, apply_robot_appearance, apply_room_appearance, apply_room_lighting,
+    DEFAULT_SETUP_USDZ, ROOM_USD_RUNTIME, SETUP, apply_robot_appearance, apply_room_appearance, apply_room_lighting,
     camera_rotation, quaternion_tuple, robot_rotation,
 )
 
@@ -75,7 +75,7 @@ def _spawn_room_without_embedded_robot(prim_path, cfg, translation=None, orienta
     if cfg.usd_path == DEFAULT_SETUP_USDZ:
         # Filter at composition time; removing the embedded articulation after
         # spawning can invalidate Isaac Lab's already registered robot callbacks.
-        runtime_cfg = cfg.replace(usd_path=DEFAULT_SETUP_USDZ.replace(".usdz", "_room.usda"))
+        runtime_cfg = cfg.replace(usd_path=ROOM_USD_RUNTIME)
         room = spawn_from_usd(prim_path, runtime_cfg, translation=translation, orientation=orientation, **kwargs)
     else:
         room = spawn_from_usd(prim_path, cfg, translation=translation, orientation=orientation, **kwargs)

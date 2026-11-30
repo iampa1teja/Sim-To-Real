@@ -1,0 +1,16 @@
+[object]
+id = "bowl_small"
+description = "Small ceramic bowl, 40 mm rim, 25 mm tall, 2 mm wall."
+kind = "revolve"
+material = "ceramic"
+color = [0.12, 0.3, 0.66]
+origin = "bottom"
+
+[object.revolve]
+profile = [[0.0, 0.0], [0.01, 0.0], [0.016, 0.008], [0.02, 0.025]]
+thickness = 0.002
+segments = 48
+
+[object.collision]
+approximation = "convex_decomposition"
+max_parts = 16

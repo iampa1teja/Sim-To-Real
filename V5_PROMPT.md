@@ -114,6 +114,63 @@ not loaded at import); `core/tasks/{base,generic,loader,sampling}.py`;
 `sim/recording/lerobot_recorder.py`, `sim/eval/lerobot_eval.py`; `core/scripts/list_envs.py`,
 `cli/main.py`; `pyproject.toml`, `compose.yaml`, `.gitignore`, `README.md`.
 
+## 3a. Lead design notes (binding for builders)
+
+**Frames.** Every pose crossing an interface stays in one frame, the *scene frame* = the base-link frame
+of the first arm in `[[scene.arms]]`. A one-arm scene is therefore exactly v4. Each further arm has a
+base pose in that frame (computed from the world poses in scene.toml); its IK solver transforms targets
+into its own base frame. `table_z_m` of the first arm is the task table height.
+
+**Names.** One arm: id `main`, prefix `""`, entities as in v4 (`robot`, `camera_wrist_cam`,
+`contact_grasp`, action term `joint_positions`, obs terms `joint_pos`, `ee_frame_state`). N > 1 arms:
+prefix `<id>_` on every per-arm name: entities `<id>_robot`, `camera_<id>_wrist_cam`,
+`<id>_contact_grasp`, action term `<id>_joint_positions`, obs `<id>_joint_pos`, `<id>_ee_frame_state`;
+joint vector `q` = arms in scene order, each in its arm.toml order, names `<id>_<usd name>`; dataset
+names `<id>_<lerobot name>`. Room camera entity `camera_<key>` from `[scene.cameras.<key>]`, or the
+key's `entity` value (rpd_meeting_room keeps `realsense_rgb`). Action = concatenation of the per-arm
+terms in scene order (two SO-101 → 12).
+
+**Holding.** Contact sensors on every arm's jaws. Signals are per arm: `holding@<arm id>` (and
+`grasped@<arm id>`); the one-arm scene also keeps the unsuffixed v4 signal names. The `held` predicate
+takes optional `arm = "<role or id>"`; without it, it means "held by any arm".
+
+**Task schema (two-arm additions, all optional; a task without them is a one-arm v4 task).**
+```toml
+[task.arm_roles]                 # role -> default arm id; tasks refer to roles as "@role"
+giver = "left"
+receiver = "right"
+
+[task.start.place.cube]          # existing table; new key: sample inside this arm's workspace
+arm = "@giver"
+
+[task.stage_graph.reach]         # replaces [task.stages].order when present
+arm = "@giver"
+after = []
+[task.stage_graph.grasp]
+arm = "@giver"
+after = ["reach"]
+[task.stage_graph.receiver_ready]
+arm = "@receiver"
+after = []                       # runs in parallel with reach/grasp
+[task.stage_graph.handover]
+arm = "@receiver"
+after = ["grasp", "receiver_ready"]   # >1 prerequisite on different arms = a sync point
+```
+Stage checks keep using `[task.checks.<stage>]`. `core/tasks/stage_graph.py` validates the DAG (known
+stages, no cycles, arms resolvable), gives a topological order (v4 `[task.stages].order` is the
+special case of a chain on one arm), latches per arm, and reports the furthest stage per arm. Failure
+labels name the arm and stage (`failure_arm`, `failure_stage`).
+
+**Expert.** `[task.expert] steps` entries gain `arm = "@role"` (default: first arm). Steps for
+different arms whose stages are parallel run concurrently; a step waits until all `after` stages of
+its stage are satisfied (sync). One `KinematicChain` + IK per arm, each with its base pose. New skills
+`hold` (keep the gripper closed at a pose) and `handover` (giver moves to a meeting pose, receiver
+grasps, giver releases on the receiver's grasp, giver retreats). `core/expert/guard.py`
+`InterArmGuard(min_distance_m, shared_zones)`: before a step, checks the predicted TCP/link-sphere
+distance between arms; holds the lower-priority arm when below `min_distance_m`, and lets only one
+arm inside a shared zone (an axis-aligned box in the scene frame) at a time; first-come lock,
+released when the arm leaves. Config `[task.expert.guard]` or scene default.
+
 ## 4. Extras (all approved Nov 30)
 
 1. Revolve and extrude object shapes (bowls, cups, trays) in `core/objects/shapes.py`, via trimesh.

@@ -1,0 +1,55 @@
+# Template for objects/<id>/object.toml. Copy this folder to objects/<id>/ (or use the object tools) and edit.
+# The folder name must equal id. Folders starting with "_" are ignored by the library and cannot be deleted.
+# All lengths are metres, mass is kilograms, colour is linear RGB 0..1. Unknown keys are rejected.
+
+[object]
+id = "my_object"                # == folder name, [a-z][a-z0-9_]*
+description = "What it is and what it is for."
+kind = "primitive"              # primitive | group | mesh | revolve | extrude
+material = "pla"                # a name from core.objects.materials, OR use density_kg_m3 instead (exactly one)
+# density_kg_m3 = 1240.0
+# mass_kg = 0.008               # optional explicit mass; otherwise volume x density
+color = [0.8, 0.05, 0.05]
+origin = "center"               # center (bbox centre at 0) | bottom (bbox min z at 0, x/y centred)
+
+# --- kind = "primitive": one shape --------------------------------------------------------------
+[object.shape]
+type = "box"                    # box (size) | cylinder (radius, height) | sphere (radius) | capsule (radius, height)
+size = [0.02, 0.02, 0.02]       # capsule height is the TOTAL height (>= 2 * radius)
+
+# --- kind = "group": several primitives, each with a pose (rotation_deg = extrinsic XYZ Euler) ---
+# [[object.parts]]
+# type = "cylinder"
+# radius = 0.01
+# height = 0.04
+# position = [0.0, 0.0, 0.0]
+# rotation_deg = [0.0, 0.0, 0.0]
+
+# --- kind = "mesh": an imported file under mesh/ (obj, stl, ply, glb) ---------------------------
+# [object.mesh]
+# file = "mesh/bowl.stl"
+# scale = 1.0                   # float or [sx, sy, sz]
+# units = "m"                   # m | mm  (mm multiplies by 1e-3 on top of scale)
+
+# --- kind = "revolve": outer profile [r, z] revolved about Z (bowls, cups, vases) ---------------
+# [object.revolve]
+# profile = [[0.0, 0.0], [0.01, 0.0], [0.02, 0.025]]   # z non-decreasing, r >= 0
+# thickness = 0.002             # wall thickness (omit for a solid)
+# segments = 48
+
+# --- kind = "extrude": closed polygon [x, y] extruded along Z (plates, trays, blocks) -----------
+# [object.extrude]
+# outline = [[-0.06, -0.04], [0.06, -0.04], [0.06, 0.04], [-0.06, 0.04]]
+# height = 0.02
+# wall = 0.003                  # omit for a solid; set for a hollow tray
+# floor = 0.003                 # floor thickness of a hollow tray
+
+[object.collision]
+approximation = "primitive"     # primitive | box | convex_hull | convex_decomposition | mesh
+# max_parts = 16                # convex_decomposition only
+
+# Optional contact overrides; they default to the material.
+# [object.physics]
+# static_friction = 0.9
+# dynamic_friction = 0.85
+# restitution = 0.0

@@ -314,7 +314,7 @@ def set_camera_focal_length(env, asset_cfg: SceneEntityCfg, focal_length):
 
 
 def apply_runtime_joint_limits(env, env_ids):
-    """Startup event: write real_setup.json's runtime joint limits (degrees) to the sim as radians."""
+    """Startup event: write the scene runtime joint limits (scene.toml, degrees) to the sim as radians."""
     from core.arms.joint_limits import joint_name_pairs, runtime_joint_limits
 
     robot = env.scene["robot"]

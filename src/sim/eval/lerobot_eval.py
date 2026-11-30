@@ -433,7 +433,7 @@ def _evaluate(args_cli, simulation_app):  # noqa: C901
         print("[Info]: No cameras found - videos will not be recorded")
 
     rename_map = json.loads(args_cli.rename_map) if args_cli.rename_map else None
-    # The env's mapping (real_setup.json sim_joint_mapping) converts sim radians <-> policy raw units.
+    # The env's mapping (scene.toml joint_mapping) converts sim radians <-> policy raw units.
     mapping = JointMapping.from_setup(SimpleNamespace(mapping=getattr(env.unwrapped.cfg, "sim_joint_mapping", None)),
                                       device=env.unwrapped.device)
     if args_cli.rerun:
