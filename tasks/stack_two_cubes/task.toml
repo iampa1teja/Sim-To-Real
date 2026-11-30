@@ -4,8 +4,8 @@ instruction = "Stack the red cube on the blue cube"
 default_variant = "teleop"
 
 [task.variants]
-teleop = "env_cfg:apply_teleop"
-generate = "env_cfg:apply_generate"
+teleop = "generic"
+generate = "generic"
 
 [task.object_sets.cubes]
 prefix = "cube"
@@ -13,6 +13,9 @@ count_max = 3
 size = [0.02, 0.02, 0.02]
 size_variants = [[0.018, 0.018, 0.018], [0.02, 0.02, 0.02], [0.022, 0.022, 0.022], [0.025, 0.025, 0.025]]
 mass = 0.008
+
+[task.teleop]
+slot_colors = "palette"
 
 [task.palette]
 red = [0.8, 0.05, 0.05]

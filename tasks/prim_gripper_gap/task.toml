@@ -4,8 +4,8 @@ instruction = "Open the gripper to the requested width"
 default_variant = "teleop"
 
 [task.variants]
-teleop = "env_cfg:apply_teleop"
-generate = "env_cfg:apply_generate"
+teleop = "generic"
+generate = "generic"
 
 [task.start]
 table_z_m = 0.0

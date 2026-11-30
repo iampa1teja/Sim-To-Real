@@ -8,6 +8,17 @@ from core.tasks.sampling import park_positions as _park_positions
 
 def apply_teleop(cfg, task):
     _apply(cfg, task, {name: {name: None} for name in task.spec.objects})
+    _apply_njmax(cfg, task)
+    if task.spec.raw.get("teleop", {}).get("slot_colors") == "palette":
+        for oset in task.spec.object_sets.values():
+            for name, rgb in zip(oset.slot_names(), task.spec.palette.values(), strict=True):
+                getattr(cfg.scene, name).spawn.visual_material.diffuse_color = rgb
+
+
+def _apply_njmax(cfg, task):
+    njmax = task.spec.raw.get("physics", {}).get("njmax")
+    if njmax is not None:
+        cfg.sim.physics.solver_cfg.njmax = njmax
 
 
 def _apply(cfg, task, assets):
@@ -79,5 +90,10 @@ def apply_generate(cfg, task):
                         filter_prim_paths_expr=["{ENV_REGEX_NS}/" + asset],
                     )
                     setattr(cfg.scene, f"contact_{side}_{asset}", sensor)
+    _apply_njmax(cfg, task)
+    links = _load_arm_spec(_os.environ.get("S2R_ARM"))[0]["links"]
+    for name, entry in task.spec.raw.get("contact_sensors", {}).items():
+        setattr(cfg.scene, f"contact_{name}", cfg.scene.contact_grasp.replace(
+            prim_path="{ENV_REGEX_NS}/Robot/" + links[entry["link"]]))
     cfg.terminations = None
     cfg.episode_length_s = (task.max_episode_steps + 1) * cfg.decimation * cfg.sim.dt

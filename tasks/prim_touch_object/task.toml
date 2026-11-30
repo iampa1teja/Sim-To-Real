@@ -4,13 +4,16 @@ instruction = "Touch the top of the cube and pull back"
 default_variant = "teleop"
 
 [task.variants]
-teleop = "env_cfg:apply_teleop"
-generate = "env_cfg:apply_generate"
+teleop = "generic"
+generate = "generic"
 
 [task.objects.cube]
 size = [0.02, 0.02, 0.02]
 size_variants = [[0.018, 0.018, 0.018], [0.02, 0.02, 0.02], [0.022, 0.022, 0.022], [0.024, 0.024, 0.024], [0.026, 0.026, 0.026]]
 mass = 0.008
+
+[task.contact_sensors.touch_fixed]
+link = "ee"
 
 [task.roles]
 target = "cube"

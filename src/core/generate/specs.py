@@ -8,6 +8,7 @@ from core.generate.perturbations import draw_perturbation as _draw_perturbation
 from core.generate.protocols import (EpisodeSpec as _EpisodeSpec, Kind as _Kind, NoiseSpec as _NoiseSpec,
                                      _ModeEpisodeSpec)
 from core.generate.seeds import rng_for as _rng_for
+from core.tasks.base import validate_njmax as _validate_njmax
 
 
 _STEP_KEYS = {"skill", "name", "stage", "budget"}
@@ -67,6 +68,9 @@ def draw_expert_params(expert_table, rng) -> dict:
 
 def validate_physics(task_spec):
     table = task_spec.raw.get("physics", {})
+    if isinstance(table, _Mapping) and "njmax" in table:
+        _validate_njmax(table["njmax"])
+        table = {key: value for key, value in table.items() if key != "njmax"}
     if not isinstance(table, _Mapping) or table.keys() - (task_spec.objects.keys() | task_spec.object_sets.keys()):
         raise _ConfigError("Physics must name task objects or object sets")
     for name, entry in table.items():

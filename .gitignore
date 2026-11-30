@@ -4,4 +4,7 @@ datasets/
 __pycache__/
 *.pyc
 .venv/
-tools
+tools/bench_transport/
+tools/code_explorer/
+.env
+*.egg-info/

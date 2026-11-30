@@ -4,8 +4,8 @@ instruction = "Move the gripper to the point"
 default_variant = "teleop"
 
 [task.variants]
-teleop = "env_cfg:apply_teleop"
-generate = "env_cfg:apply_generate"
+teleop = "generic"
+generate = "generic"
 
 [task.start]
 table_z_m = 0.0

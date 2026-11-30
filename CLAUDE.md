@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Two runtimes
 
 - **Host (CPU only, no Isaac):** a uv venv with the `host` dependency group. All `tests/` run here.
-- **`s2r-sim` container (Isaac, Python 3.11):** anything that imports `isaaclab`/`isaacsim`/`omni`/`pxr`/`warp`/`lerobot`. Host sessions cannot run sim code. The owner runs `tests/sim/check_*.py` scripts in the container. They are not collected by pytest.
+- **`s2r-sim` container (Isaac, Python 3.11):** anything that imports `isaaclab`/`isaacsim`/`omni`/`pxr`/`warp`/`lerobot`. Host sessions cannot run sim code. The owner runs the `tools/sim_checks/check_*.py` scripts (see its README). They are not collected by pytest.
 
 Code must stay valid on Python 3.11, so don't use 3.12+ syntax or stdlib APIs. The host venv runs 3.13.
 
@@ -18,10 +18,9 @@ Code must stay valid on Python 3.11, so don't use 3.12+ syntax or stdlib APIs. T
 ```bash
 uv sync --group host                                                   # host deps (numpy, scipy, torch, pyarrow, pytest, ...)
 uv run --group host pytest tests/core tests/sim tests/policy_client -q # full CPU suite, ~1050 tests, ~3.5 min
-uv run --group host pytest tests/core/test_v4_wp1_predicates.py -q -k SomeTestName   # single file / test
+uv run --group host pytest tests/core/tasks/test_predicates.py -q -k SomeTestName   # single file / test
 ```
 
-- Don't run bare `pytest tests/`. The top-level `tests/test_code_explorer_*.py` load `tools/code_explorer/`, which is gitignored, so collection fails.
 - `tests/core/test_no_duplicates.py` and `tests/core/test_generation_*.py` are the main gates for generation logic. They run the whole loop on `FakeEnv`.
 - Lint config is in `.flake8` (max line 120, google docstrings). flake8 is not in the host group.
 
@@ -34,7 +33,7 @@ CLI (`./s2r` = `PYTHONPATH=src python3 -m cli`):
 ```
 
 - Sim commands (`record`, `eval`, `generate`, `generate-plan`, `dr-replay`, `dataset-audit|merge|split|upload`, `arm-kinematics`, `calibrate`, ...) become `docker exec ... s2r-sim s2r-entrypoint <console_script> <args>`. Every argument after the command passes through unchanged.
-- The container comes from `compose.yaml`. Add `compose.hardware.yaml` for the real leader/follower and cameras; device ports are in `.env`.
+- The container comes from `compose.yaml`. Add `compose.hardware.yaml` for the real leader/follower and cameras; device ports are in `.env` (copy `.env.example`).
 - Policy commands (`serve`, `prepare`/`train`/`verify`, `tunnel`, `sync`) run on the host or on a remote GPU with `--host user@box --remote-root /abs/path`.
 
 ## Architecture
@@ -45,8 +44,9 @@ CLI (`./s2r` = `PYTHONPATH=src python3 -m cli`):
 - `scenes/<scene>/scene.toml` names the env cfg class. `real_setup.json` holds the measured room, cameras, joint mapping and limits.
 - `tasks/<task>/` contains:
   - `task.toml`: all task behaviour and tuning values.
-  - `__init__.py`: defines `TASK`.
-  - `env_cfg.py`: Isaac variants, usually just re-exporting `sim.envs.generic_task_cfg.apply_teleop` and `apply_generate`.
+  - Nothing else for a data-driven task. With no `__init__.py`, `core.tasks.loader.load_task` builds `ModeTask` (when `[task.modes]` exists) or `GenericTask`. `[task.variants]` value `"generic"` means `sim.envs.generic_task_cfg:apply_<variant>`.
+  - Small Isaac tweaks are data: `[task.teleop] slot_colors = "palette"`, `[task.physics] njmax = N`, `[task.contact_sensors.<name>] link = "<arm link key>"`.
+  - Only `pick_place_cube` keeps `__init__.py` (`TASK`) and `env_cfg.py`; a folder that has `__init__.py` is imported as before.
 - Selection uses `S2R_ARM`/`S2R_SCENE`/`S2R_TASK`, or `--arm/--scene/--task`. Tests use `S2R_ARMS_DIR`/`S2R_SCENE_DIR`/`S2R_TASKS_DIR` to point at fixtures.
 - **Import-time constants** (`ARM_NAME`, `TASK_NAME`, `FOLLOWER_JOINTS`, `SETUP_PATH`) are frozen at first import. New code passes `arm=`/`name=` explicitly and reads joint names from `load_arm_spec(arm)`.
 - Tasks are imported as a synthetic package by `core.tasks.loader.load_task`. The cache is keyed by name, which is why test fixture tasks use an `fx_` prefix.
@@ -92,7 +92,7 @@ CLI (`./s2r` = `PYTHONPATH=src python3 -m cli`):
 
 ## Specs and conventions
 
-- **Doc precedence:** `docs/platform_v4.md` > `docs/v4/contracts.md` > `docs/v4/design.md`. In `contracts.md`, the later sections (§15–17) override earlier text, and the tests are the final word. `docs/v4/prompts/WP*.md` are the per-work-package specs.
+- The spec for the current work is `V5_PROMPT.md`.
 - **Units, frames and quaternions** (contracts §1):
   - Lengths are in metres and angles in radians. TOML keys carry `_m`, `_deg` or `_steps`.
   - Poses are in the robot base-link frame.
@@ -104,6 +104,6 @@ CLI (`./s2r` = `PYTHONPATH=src python3 -m cli`):
 - **No SO-101 literals in generic code.** Joint names, `"so101"`, `"gripper"` and `"jaw"` must not appear in `src/core/expert`, `src/core/generate`, the generic sim env/generator modules and similar code. Tests enforce this, so read the names from `arm.toml`. Per-task tuning belongs in `task.toml`, not in code.
 - **Tests:**
   - Write `unittest.TestCase` classes run by pytest, with no pytest fixtures, markers or hypothesis. Property tests loop over fixed seeds with `self.subTest`.
-  - Test basenames must be unique across `tests/`, because there are no `__init__.py` files. `tests/conftest.py` puts `tests/` on `sys.path` so `from v4_support import temp_env, copy_fixture, ...` works.
+  - Test basenames must be unique across `tests/`, because there are no `__init__.py` files. `tests/core/` is grouped by topic (`arms`, `scenes`, `objects`, `tasks`, `expert`, `generate`, `datasets`). `tests/conftest.py` puts `tests/` on `sys.path` so `from support import temp_env, copy_fixture, ...` works (`tests/support/` holds the shared helpers, `tests/fakes.py` the fakes). Fixtures live under `tests/fixtures/` by kind: `arms/`, `scenes/`, `tasks/{basic,generation}/`, `datasets/`, `golden/`, `configs/`.
   - Copy fixtures from `tests/fixtures/` into a temp dir. Never mutate the real `arms/`, `tasks/` or `scenes/`.
   - Isaac-dependent tests use `skipUnless(importlib.util.find_spec("isaaclab"), ...)`. Isaac-free sim tests use AST exec or `sys.modules` stubs.

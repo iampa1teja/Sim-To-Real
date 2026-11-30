@@ -31,7 +31,13 @@ def load_task(name: str | None = None) -> Task:
     if name not in available_tasks():
         raise FileNotFoundError(f"Unknown task {name!r}; available: {available_tasks()}")
     if not (tasks_dir() / name / "__init__.py").is_file():
-        raise FileNotFoundError(f"tasks/{name}/__init__.py is missing; it must define TASK")
+        from core.tasks.base import load_task_spec
+        from core.tasks.generic import GenericTask
+        from core.tasks.modes import ModeTask
+
+        spec = load_task_spec(name)
+        _loaded[name] = (ModeTask if spec.raw.get("modes") else GenericTask)(spec)
+        return _loaded[name]
 
     _ensure_package()
     module = importlib.import_module(f"{TASK_PACKAGE}.{name}")

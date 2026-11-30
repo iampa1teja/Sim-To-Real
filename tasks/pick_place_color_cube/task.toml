@@ -3,8 +3,8 @@ default_variant = "teleop"
 name = "pick_place_color_cube"
 
 [task.variants]
-teleop = "env_cfg:apply_teleop"
-generate = "env_cfg:apply_generate"
+teleop = "generic"
+generate = "generic"
 
 [task.objects.small_box]
 usd = "usd/Small-Box-Physics.usda"

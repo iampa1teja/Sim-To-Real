@@ -4,8 +4,8 @@ instruction = "Put the small bowl into the large bowl"
 default_variant = "teleop"
 
 [task.variants]
-teleop = "env_cfg:apply_teleop"
-generate = "env_cfg:apply_generate"
+teleop = "generic"
+generate = "generic"
 
 [task.objects.small_bowl]
 usd = "usd/Bowl-Small.usda"
@@ -130,6 +130,9 @@ steps = [{ skill = "set_gripper", gap_m = "open", max_gap_m = { range = [0.047, 
 [task.perturbations]
 failure = [{ type = "grasp_offset", weight = 2, xy_m = [0.012, 0.025] }, { type = "early_release", stages = ["lifted"], delay_steps = [5, 40] }, { type = "place_offset", xy_m = [0.06, 0.09] }, { type = "object_drop", stages = ["lifted", "over_bowl"], xy_jitter_m = [0.0, 0.02] }]
 recovery = [{ type = "grasp_offset", xy_m = [0.012, 0.025] }, { type = "object_shift", stages = ["reached"], xy_m = [0.02, 0.05], yaw_rad = [-0.5, 0.5] }, { type = "object_drop", stages = ["lifted"], xy_jitter_m = [0.0, 0.02] }, { type = "container_shift", stages = ["lifted"], xy_m = [0.02, 0.04] }]
+
+[task.physics]
+njmax = 768  # the analytic bowl walls need more constraints than the default
 
 [task.physics.small_bowl]
 mass_kg = [0.01, 0.019]

@@ -34,6 +34,8 @@ def gym_id(task: str, variant: str) -> str:
 
 
 def _target(path: Path, key: str, target: Any) -> str:
+    if target == "generic":
+        return target
     if not isinstance(target, str) or target.count(":") != 1:
         raise ValueError(f"{path}: {key} must be 'module:function', got {target!r}")
     return target
@@ -151,7 +153,10 @@ class TaskSpec:
     def entry_point(self, variant: str) -> str:
         if variant not in self.variants:
             raise KeyError(f"Task {self.name!r} has no variant {variant!r}; choices: {sorted(self.variants)}")
-        return f"{TASK_PACKAGE}.{self.name}.{self.variants[variant]}"
+        target = self.variants[variant]
+        if target == "generic":
+            return f"sim.envs.generic_task_cfg:apply_{variant}"
+        return f"{TASK_PACKAGE}.{self.name}.{target}"
 
     def all_variants(self) -> list[str]:
         return list(self.variants)
@@ -215,6 +220,32 @@ def _failure_rules(raw):
     return tuple(result)
 
 
+def validate_njmax(value):
+    if type(value) is not int or value <= 0:
+        raise _ConfigError("physics.njmax must be a positive integer")
+    return value
+
+
+def _validate_extras(table):
+    physics = table.get("physics", {})
+    if isinstance(physics, dict) and "njmax" in physics:
+        validate_njmax(physics["njmax"])
+    teleop = table.get("teleop", {})
+    if not isinstance(teleop, dict) or teleop.keys() - {"slot_colors"}:
+        raise _ConfigError("task.teleop only accepts slot_colors")
+    if teleop.get("slot_colors", "palette") != "palette":
+        raise _ConfigError("task.teleop.slot_colors must be 'palette'")
+    if "slot_colors" in teleop and not table.get("palette"):
+        raise _ConfigError("task.teleop.slot_colors = 'palette' needs a [task.palette]")
+    sensors = table.get("contact_sensors", {})
+    if not isinstance(sensors, dict):
+        raise _ConfigError("task.contact_sensors must be a table")
+    for name, entry in sensors.items():
+        if (not isinstance(name, str) or not name.isidentifier() or not isinstance(entry, dict)
+                or entry.keys() != {"link"} or not isinstance(entry["link"], str) or not entry["link"]):
+            raise _ConfigError(f"Invalid contact sensor: {name}")
+
+
 def _load_v2(spec):
     from core.tasks.sampling import _validate_start
 
@@ -271,6 +302,7 @@ def _load_v2(spec):
                         raise _ConfigError(f"Invalid instruction placeholder: {key}")
             templates = tuple(texts)
         _failure_rules(table)
+        _validate_extras(table)
         result = _replace(spec, objects=objects, object_sets=sets, palette=_Palette(palette), roles=roles,
                           holdout=HoldoutSpec(tuple(holdout.get("colors", ())), tuple(holdout.get("counts", ()))),
                           instruction_templates=templates)

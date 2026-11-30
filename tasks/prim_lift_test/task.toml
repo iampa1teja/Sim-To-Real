@@ -4,8 +4,8 @@ instruction = "Lift the cube a little and set it down"
 default_variant = "teleop"
 
 [task.variants]
-teleop = "env_cfg:apply_teleop"
-generate = "env_cfg:apply_generate"
+teleop = "generic"
+generate = "generic"
 
 [task.objects.cube]
 size = [0.02, 0.02, 0.02]
