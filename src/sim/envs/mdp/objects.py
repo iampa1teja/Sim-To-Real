@@ -34,8 +34,10 @@ def select_generation_assets(task_spec, sizes):
 
 def _base(env):
     from sim.envs.mdp.resets import as_torch
-    robot = env.scene["robot"]
-    links = _load_arm_spec(getattr(env, "_generation_arm", _os.environ.get("S2R_ARM")))[0]["links"]
+    from sim.envs.mdp.arms import primary_arm_type, primary_robot
+    robot = primary_robot(env)
+    arm = primary_arm_type(env, getattr(env, "_generation_arm", _os.environ.get("S2R_ARM")))
+    links = _load_arm_spec(arm)[0]["links"]
     ids, _ = robot.find_bodies(links["base"], preserve_order=True)
     if len(ids) != 1:
         raise ValueError("Expected one robot base body")

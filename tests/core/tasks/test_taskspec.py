@@ -18,7 +18,7 @@ from support.tasks import (STUB_USDA, contract_color_task_table, contract_reach_
                               write_task)
 
 OLD_FIELDS = ["name", "task_dir", "instruction", "variants", "default_variant", "objects", "raw"]
-NEW_FIELDS = ["object_sets", "palette", "roles", "holdout", "instruction_templates"]
+NEW_FIELDS = ["object_sets", "palette", "roles", "holdout", "instruction_templates", "arm_roles"]
 VARIANTS = {"teleop": "env_cfg:apply_teleop", "generate": "env_cfg:apply_generate"}
 BOX_FILES = {"usd/Small-Box-Physics.usda": STUB_USDA}
 

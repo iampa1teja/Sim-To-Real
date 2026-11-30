@@ -1,6 +1,9 @@
 import os
 
-import gymnasium as gym
+try:
+    import gymnasium as gym
+except ImportError:  # host venv: sim.envs.scene_layout (pure Python) stays importable, nothing is registered
+    gym = None
 
 from core.scenes import SCENE_NAME, load_scene_spec
 from core.tasks.loader import load_task, resolve
@@ -62,4 +65,4 @@ def register_envs(scene=None, task=None):
     return loaded
 
 
-TASK = register_envs()
+TASK = register_envs() if gym is not None else None

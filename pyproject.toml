@@ -67,3 +67,6 @@ calibrate_arm = "core.calibration.calibrate_arm:main"
 
 # Policies
 new_policy = "core.scripts.new_policy:main"
+
+[tool.pytest.ini_options]
+markers = ["sim: needs Isaac Sim; run inside s2r-sim"]

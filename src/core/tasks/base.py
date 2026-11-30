@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math as _math
 import os
+import re as _re
 import string as _string
 import tomllib
 from abc import ABC, abstractmethod
@@ -144,6 +145,7 @@ class TaskSpec:
     roles: dict[str, str] = field(default_factory=dict)
     holdout: HoldoutSpec = field(default_factory=HoldoutSpec)
     instruction_templates: tuple[str, ...] = field(default_factory=tuple)
+    arm_roles: dict[str, str] = field(default_factory=dict)
     mode_object_set = None
 
     def __post_init__(self):
@@ -226,6 +228,52 @@ def validate_njmax(value):
     return value
 
 
+_ARM_ID = _re.compile(r"[a-z][a-z0-9_]*\Z")
+
+
+def _parse_arm_roles(table):
+    """``[task.arm_roles]``: role (identifier) -> arm id string."""
+    roles = table.get("arm_roles", {})
+    if not isinstance(roles, dict):
+        raise _ConfigError("task.arm_roles must be a table of role = \"arm id\"")
+    for role, arm_id in roles.items():
+        if not isinstance(role, str) or not role.isidentifier():
+            raise _ConfigError(f"arm role name must be an identifier: {role!r}")
+        if not isinstance(arm_id, str) or not _ARM_ID.match(arm_id):
+            raise _ConfigError(f"arm_roles.{role} must be an arm id string, got {arm_id!r}")
+    return dict(roles)
+
+
+def validate_arm_ref(ref, arm_roles, where="arm"):
+    """An arm reference is ``"@role"`` (declared in ``[task.arm_roles]``) or a literal arm id."""
+    if not isinstance(ref, str):
+        raise _ConfigError(f"{where} must be \"@role\" or an arm id string, got {ref!r}")
+    if ref.startswith("@"):
+        if ref[1:] not in arm_roles:
+            raise _ConfigError(f"{where} {ref!r} is not a role declared in [task.arm_roles] {sorted(arm_roles)}")
+    elif not _ARM_ID.match(ref):
+        raise _ConfigError(f"{where} {ref!r} is not an arm id")
+
+
+def resolve_arm(task_spec, ref, scene_config=None):
+    """Arm id for ``ref`` (``"@role"``, a literal arm id or None = the scene's first arm).
+
+    ``scene_config`` defaults to the selected scene; the id must be one of its arms.
+    """
+    if scene_config is None:
+        from core.scenes import load_scene
+        scene_config = load_scene()
+    ids = [arm.id for arm in scene_config.arms]
+    if ref is None:
+        return ids[0]
+    validate_arm_ref(ref, task_spec.arm_roles)
+    arm_id = task_spec.arm_roles[ref[1:]] if ref.startswith("@") else ref
+    if arm_id not in ids:
+        raise _ConfigError(f"task {task_spec.name!r}: arm {arm_id!r} (from {ref!r}) is not in scene "
+                           f"'{scene_config.name}' arms {ids}")
+    return arm_id
+
+
 def _validate_extras(table):
     physics = table.get("physics", {})
     if isinstance(physics, dict) and "njmax" in physics:
@@ -303,7 +351,12 @@ def _load_v2(spec):
             templates = tuple(texts)
         _failure_rules(table)
         _validate_extras(table)
+        arm_roles = _parse_arm_roles(table)
+        for name, place in table.get("start", {}).get("place", {}).items():
+            if isinstance(place, dict) and "arm" in place:
+                validate_arm_ref(place["arm"], arm_roles, f"start.place.{name}.arm")
         result = _replace(spec, objects=objects, object_sets=sets, palette=_Palette(palette), roles=roles,
+                          arm_roles=arm_roles,
                           holdout=HoldoutSpec(tuple(holdout.get("colors", ())), tuple(holdout.get("counts", ()))),
                           instruction_templates=templates)
         _validate_start(result)
@@ -344,9 +397,10 @@ class CheckContext:
     goal: _Mapping[str, Any]
     objects: _Mapping[str, ObjectSpec]
     active: frozenset[str]
+    arm_roles: _Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
-        for name in ("roles", "start", "objects"):
+        for name in ("roles", "start", "objects", "arm_roles"):
             object.__setattr__(self, name, _MappingProxyType(dict(getattr(self, name))))
         object.__setattr__(self, "goal", _freeze_value(self.goal))
         object.__setattr__(self, "active", frozenset(self.active))
@@ -354,7 +408,8 @@ class CheckContext:
     @classmethod
     def from_spec(cls, spec, task_spec) -> CheckContext:
         return cls(spec.roles, {name: state.pose for name, state in spec.objects.items()}, spec.goal,
-                   episode_objects(task_spec, spec), frozenset(name for name, state in spec.objects.items() if state.active))
+                   episode_objects(task_spec, spec), frozenset(name for name, state in spec.objects.items() if state.active),
+                   getattr(task_spec, "arm_roles", {}))
 
 
 def episode_objects(task_spec, spec):
@@ -500,11 +555,12 @@ class Task(ABC):
                 if state.active}
 
     def sample_episode_start(self, rng, *, reach_fn=None, home_q=None, joint_limits=None,
-                             instruction_rng=None, joint_names=None, arm_joints=None, workspace=None, tcp_fn=None):
+                             instruction_rng=None, joint_names=None, arm_joints=None, workspace=None, tcp_fn=None,
+                             scene_config=None):
         from core.tasks.sampling import sample_start
         return sample_start(self.spec, rng, reach_fn=reach_fn, home_q=home_q, joint_limits=joint_limits,
                             instruction_rng=instruction_rng, joint_names=joint_names, arm_joints=arm_joints,
-                            workspace=workspace, tcp_fn=tcp_fn)
+                            workspace=workspace, tcp_fn=tcp_fn, scene_config=scene_config)
 
     def observe_checks(self, state: StepState, ctx: CheckContext) -> dict[str, bool]:
         return self.observe(state)

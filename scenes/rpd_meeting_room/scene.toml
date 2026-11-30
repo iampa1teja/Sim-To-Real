@@ -10,7 +10,7 @@ description = "Measured table, calibrated RealSense room camera and wrist camera
 kind = "scanned_room"
 room_usd = "usd/digital_twin.usdz"            # scanned room
 room_usd_runtime = "usd/digital_twin_room.usda"  # wrapper the env actually spawns (references the usdz)
-env_cfg = "sim.envs.rpd_meeting_room_env_cfg:RpdMeetingRoomEnvCfg"  # scene env cfg class (sim.envs registers S2R-<scene>)
+env_cfg = "sim.envs.scene_env_cfg:SceneEnvCfg"  # scene env cfg class (sim.envs registers S2R-<scene>)
 # The recorded-rollout contact solver setting diverges on randomized grasps.
 generation_mjwarp_impratio = 10.0
 # Description of the room camera calibration (was the top-level "description" of real_setup.json).

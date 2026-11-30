@@ -307,7 +307,7 @@ class CheckContextTests(unittest.TestCase):
         """§4.2 CheckContext.from_spec: roles/goal from the spec, start = spec.objects poses, active set."""
         import dataclasses
         from support.factories import make_episode_spec
-        self.assertEqual([f.name for f in dataclasses.fields(CheckContext)], ["roles", "start", "goal", "objects", "active"])
+        self.assertEqual([f.name for f in dataclasses.fields(CheckContext)], ["roles", "start", "goal", "objects", "active", "arm_roles"])
         spec = make_episode_spec(goal={"point": [0.1, 0.2, 0.3]})
 
         class _TS:                      # only .objects is read

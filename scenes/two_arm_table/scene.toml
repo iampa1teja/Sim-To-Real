@@ -2,7 +2,9 @@
 # No scanned room: the env builds a procedural table. Joint names, LeRobot names and wrist cameras of the
 # two arms are prefixed "left_" / "right_" (left_shoulder_pan ... right_gripper).
 # World frame: +x points across the table (the way the arms face), +y is to the arms' left, z up.
-# The left arm is the right arm mirrored across the table's x-z plane until it is measured.
+# Both arms face +x (an SO-101's forward is -y in its own base frame, so yaw_deg = 90 turns it to +x).
+# The left arm is the right arm mirrored across the table's x-z plane until it is measured; the mirror
+# rule is yaw' = -yaw - 2 * forward_bearing, which keeps yaw_deg = 90 for the mirrored arm too.
 
 [scene]
 name = "two_arm_table"
@@ -19,13 +21,13 @@ color = [0.6, 0.6, 0.6]
 [[scene.arms]]
 id = "left"
 type = "so101"
-mirror_of = "right"             # position y mirrored across table.position[1], yaw negated; other keys copied
+mirror_of = "right"             # y mirrored across table.position[1], yaw mirrored (-yaw - 2 * forward bearing); other keys copied
 
 [[scene.arms]]
 id = "right"
 type = "so101"
-position = [-0.3, -0.3, 0.75]   # base link origin, on the table near the long edge
-yaw_deg = 0.0                   # base +x points across the table
+position = [-0.35, -0.15, 0.75] # base link origin, on the table near the x = -0.4 edge, right of the centre line
+yaw_deg = 90.0                  # the arm's forward (-y in its base frame) points across the table, +x
 table_normal = [0.0, 0.0, 1.0]
 mount_correction_m = [0.0, 0.0, 0.0]
 table_z_m = 0.0                 # the base sits on the tabletop

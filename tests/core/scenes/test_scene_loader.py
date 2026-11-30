@@ -38,7 +38,7 @@ class RpdMeetingRoomTests(unittest.TestCase):
         self.assertEqual(config.arms[0].prefix, "")
         self.assertEqual(config.arms[0].type, "so101")
         self.assertEqual(config.arms[0].table_z_m, 0.02179)
-        self.assertEqual(config.env_cfg, "sim.envs.rpd_meeting_room_env_cfg:RpdMeetingRoomEnvCfg")
+        self.assertEqual(config.env_cfg, "sim.envs.scene_env_cfg:SceneEnvCfg")
 
     def test_legacy_setup_equals_golden_without_nulls(self):
         golden = without_nulls(json.loads(GOLDEN.read_text()))
@@ -117,7 +117,7 @@ class TwoArmScenesTests(unittest.TestCase):
         self.assertAlmostEqual(left.position[1], 2 * centre_y - right.position[1])
         self.assertEqual(left.position[0], right.position[0])
         self.assertEqual(left.position[2], right.position[2])
-        self.assertEqual(left.yaw_deg, -right.yaw_deg)
+        self.assertEqual(left.yaw_deg, right.yaw_deg)             # both face +x (mirror rule: -yaw - 2 * forward)
         self.assertEqual(left.home_joints, right.home_joints)
         self.assertNotEqual(left.position, right.position)
 
@@ -135,7 +135,7 @@ class TwoArmScenesTests(unittest.TestCase):
         with temp_env(S2R_SCENE_DIR=FIXTURES_DIR / "scenes" / "fx_two_arm"):
             config = load_scene()
             self.check_two_arm(config)
-            self.assertEqual(config.arms[0].yaw_deg, -20.0)
+            self.assertEqual(config.arms[0].yaw_deg, 90.0)
             self.assertEqual(config.arms[0].table_z_m, 0.01)          # explicit key on the mirrored arm wins
 
     def test_load_setup_on_two_arm_scene_raises(self):

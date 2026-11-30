@@ -11,7 +11,9 @@ from typing import Callable as _Callable
 import numpy as _np
 
 from core.generate.errors import ConfigError as _ConfigError
-from core.tasks.base import CheckContext as _CheckContext, StepState as _StepState, Task as _Task
+from core.tasks.base import (
+    CheckContext as _CheckContext, StepState as _StepState, Task as _Task, validate_arm_ref,
+)
 
 PREDICATES: dict[str, _Callable[[_StepState, _CheckContext, _Mapping], bool]] = {}
 
@@ -228,6 +230,15 @@ def _held(state, ctx, params):
         return False
     if f"held:{name}" in state.signals:
         return state.signals[f"held:{name}"]
+    arm = params.get("arm")
+    if arm is not None:
+        arm = ctx.arm_roles[arm[1:]] if arm.startswith("@") else arm
+        if f"holding@{arm}" in state.signals:
+            return bool(state.signals[f"holding@{arm}"])
+    else:
+        per_arm = [value for key, value in state.signals.items() if key.startswith("holding@")]
+        if per_arm:
+            return any(bool(value) for value in per_arm)
     contact_signal = params.get("contact_signal")
     if contact_signal in state.signals:
         return state.signals[contact_signal]
@@ -342,6 +353,10 @@ class GenericTask(_Task):
                     raise _ConfigError(f"Missing parameter for {name}")
                 if kind == "ee_near" and (("object" in table) == ("point" in table)):
                     raise _ConfigError("ee_near requires exactly one target")
+                if "arm" in table:
+                    if kind != "held":
+                        raise _ConfigError("arm is only valid on a held check")
+                    validate_arm_ref(table["arm"], spec.arm_roles, f"checks.{name}.arm")
                 if "xy_only" in table and (kind != "ee_near" or type(table["xy_only"]) is not bool):
                     raise _ConfigError("xy_only must be a boolean on an ee_near check")
                 if "contact_signal" in table and (

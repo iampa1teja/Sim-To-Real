@@ -25,7 +25,7 @@ from .mdp import (
     reset_cube_from_recorded_starts,
     reset_pick_place_state,
 )
-from sim.envs.rpd_meeting_room_env_cfg import drop_unused_camera_outputs
+from sim.envs.scene_env_cfg import drop_unused_camera_outputs
 from sim.scene.real_setup import SETUP, robot_rotation
 from sim.scene.contact_materials import (
     GRASP_FRICTION, GRASP_ROLLING_FRICTION, contact_material, contact_properties,

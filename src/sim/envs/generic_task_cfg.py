@@ -15,6 +15,16 @@ def apply_teleop(cfg, task):
                 getattr(cfg.scene, name).spawn.visual_material.diffuse_color = rgb
 
 
+def _layout(cfg):
+    """The cfg's scene layout (arm and sensor names); built from the selected scene for a cfg without one."""
+    layout = getattr(cfg, "arm_layout", None)
+    if layout is None:
+        from core.scenes import load_scene
+        from sim.envs.scene_layout import build_layout
+        layout = build_layout(load_scene())
+    return layout
+
+
 def _apply_njmax(cfg, task):
     njmax = task.spec.raw.get("physics", {}).get("njmax")
     if njmax is not None:
@@ -29,7 +39,7 @@ def _apply(cfg, task, assets):
     from sim.envs.mdp.resets import park_object
     from sim.scene.contact_materials import (GRASP_FRICTION, GRASP_ROLLING_FRICTION,
                                              contact_material, contact_properties)
-    links = _load_arm_spec(_os.environ.get("S2R_ARM"))[0]["links"]
+    layout = _layout(cfg)
     movable = []
     physical_assets = {asset: (task.spec.objects[name], size)
                        for name, variants in assets.items() for asset, size in variants.items()}
@@ -63,10 +73,17 @@ def _apply(cfg, task, assets):
         if obj.rigid:
             movable.append(path)
     if movable:
-        cfg.scene.contact_grasp = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/" + links["moving_jaw"],
-                                                   update_period=0., history_length=1, debug_vis=False,
-                                                   filter_prim_paths_expr=movable)
-        cfg.scene.robot.spawn.activate_contact_sensors = True
+        # Every arm's jaws see every movable object; with several arms the fixed jaw gets a sensor too, so the
+        # per-arm held signal (mdp.arms.arm_contact_signals) needs no per-object sensors.
+        for arm in layout.arms:
+            jaws = [(arm.contact_grasp, arm.moving_jaw_link)]
+            if layout.multi:
+                jaws.append((arm.contact_fixed, arm.ee_link))
+            for name, link in jaws:
+                setattr(cfg.scene, name, ContactSensorCfg(prim_path=arm.prim_path + "/" + link,
+                                                          update_period=0., history_length=1, debug_vis=False,
+                                                          filter_prim_paths_expr=movable))
+            getattr(cfg.scene, arm.entity).spawn.activate_contact_sensors = True
     cfg.decimation = task.spec.raw.get("episode", {}).get("decimation", 4)
     cfg.sim.render_interval = cfg.decimation
 
@@ -77,23 +94,25 @@ def apply_generate(cfg, task):
     assets = generation_assets(task.spec)
     _apply(cfg, task, assets)
     modal = bool(task.spec.raw.get("modes"))
+    layout = _layout(cfg)
     if modal or task.spec.raw.get("checks", {}).get("holding", {}).get("contact_signal") == "target_held":
-        links = _load_arm_spec(_os.environ.get("S2R_ARM"))[0]["links"]
         target = task.spec.roles.get("target")
         for name, variants in assets.items():
             if not modal and name != target and task.spec.objects[name].params.get("set") != target:
                 continue
             for asset in variants:
-                for side, link in (("fixed", links["ee"]), ("moving", links["moving_jaw"])):
-                    sensor = cfg.scene.contact_grasp.replace(
-                        prim_path="{ENV_REGEX_NS}/Robot/" + link,
-                        filter_prim_paths_expr=["{ENV_REGEX_NS}/" + asset],
-                    )
-                    setattr(cfg.scene, f"contact_{side}_{asset}", sensor)
+                for arm in layout.arms:
+                    for side, link in (("fixed", arm.ee_link), ("moving", arm.moving_jaw_link)):
+                        sensor = getattr(cfg.scene, arm.contact_grasp).replace(
+                            prim_path=arm.prim_path + "/" + link,
+                            filter_prim_paths_expr=["{ENV_REGEX_NS}/" + asset],
+                        )
+                        setattr(cfg.scene, arm.contact_name(side, asset), sensor)
     _apply_njmax(cfg, task)
-    links = _load_arm_spec(_os.environ.get("S2R_ARM"))[0]["links"]
     for name, entry in task.spec.raw.get("contact_sensors", {}).items():
-        setattr(cfg.scene, f"contact_{name}", cfg.scene.contact_grasp.replace(
-            prim_path="{ENV_REGEX_NS}/Robot/" + links[entry["link"]]))
+        for arm in layout.arms:
+            links = _load_arm_spec(arm.type)[0]["links"]
+            setattr(cfg.scene, arm.task_contact_name(name), getattr(cfg.scene, arm.contact_grasp).replace(
+                prim_path=arm.prim_path + "/" + links[entry["link"]]))
     cfg.terminations = None
     cfg.episode_length_s = (task.max_episode_steps + 1) * cfg.decimation * cfg.sim.dt

@@ -116,6 +116,28 @@ def _table(value: Any, key: str) -> dict[str, Any]:
     return copy.deepcopy(dict(value))
 
 
+def forward_bearing_deg(arm_type: str) -> float:
+    """Forward direction of an arm type in its base frame: the centre of ``[arm.workspace].bearing_deg``.
+
+    0 when the arm declares no workspace (or its folder cannot be read).
+    """
+    from core.arms.spec import load_arm_spec
+
+    try:
+        bearing = load_arm_spec(arm_type)[0].get("workspace", {}).get("bearing_deg")
+    except (OSError, KeyError, ValueError):
+        return 0.0
+    if not isinstance(bearing, (list, tuple)) or len(bearing) != 2 or not all(_is_number(v) for v in bearing):
+        return 0.0
+    return (float(bearing[0]) + float(bearing[1])) / 2.0
+
+
+def mirror_yaw_deg(yaw_deg: float, forward_deg: float) -> float:
+    """Yaw of the arm mirrored across the table's x-z plane: ``-yaw - 2 * forward``, in (-180, 180]."""
+    value = (-yaw_deg - 2.0 * forward_deg + 180.0) % 360.0 - 180.0
+    return 180.0 if value == -180.0 else value + 0.0
+
+
 def _resolve_mirror(index: int, raw_arms: list[dict[str, Any]], centre_y: float, seen: tuple[int, ...] = ()
                     ) -> dict[str, Any]:
     """The arm table at ``index`` with ``mirror_of`` applied (explicit keys on the mirrored arm win)."""
@@ -136,7 +158,9 @@ def _resolve_mirror(index: int, raw_arms: list[dict[str, Any]], centre_y: float,
         x, y, z = vector3(base["position"], f"scene.arms[{matches[0]}].position")
         mirrored["position"] = [x, 2.0 * centre_y - y, z]
     yaw = _finite(base.get("yaw_deg", 0.0), f"scene.arms[{matches[0]}].yaw_deg")
-    mirrored["yaw_deg"] = 0.0 if yaw == 0.0 else -yaw
+    arm_type = base.get("type")
+    forward = forward_bearing_deg(arm_type) if isinstance(arm_type, str) else 0.0
+    mirrored["yaw_deg"] = mirror_yaw_deg(yaw, forward)
     if "table_normal" in base:
         nx, ny, nz = vector3(base["table_normal"], f"scene.arms[{matches[0]}].table_normal")
         mirrored["table_normal"] = [nx, -ny if ny else 0.0, nz]

@@ -1,18 +1,21 @@
 """Shared placement for the packaged scene and every MyRoom launcher."""
+import dataclasses
 import json
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
 from core.arms.spec import ARM_NAME, arms_dir  # noqa: F401  (ARM_NAME re-exported)
 from core.paths import repo_dir as _repo_dir  # noqa: F401  (kept for existing imports)
-from core.scenes import SCENE_NAME, load_scene, load_setup, scene_dir  # noqa: F401
+from core.scenes import SCENE_NAME, legacy_setup, load_scene, load_setup, scene_dir  # noqa: F401
 
 # Measured room: scene.toml, textures/ and the room USD live in scenes/<scene>/.
 ASSET_DIR = scene_dir()
 # Arm-specific visuals (the real wrist camera mount) live with the arm.
 ARM_USD_DIR = arms_dir() / ARM_NAME / "usd"
 SCENE = load_scene()
-SETUP = load_setup()
+# Old-shape dict of the scene (first arm's robot, wrist, mapping and limits); every arm's own values are in
+# SCENE.arms. load_setup() refuses scenes with several arms, so those go through their first arm.
+SETUP = load_setup() if len(SCENE.arms) == 1 else legacy_setup(dataclasses.replace(SCENE, arms=SCENE.arms[:1]))
 # Room USD paths come from scene.toml (room_usd, room_usd_runtime); empty when the scene has none.
 DEFAULT_SETUP_USDZ = str(SCENE.room_usd_path or "")
 ROOM_USD_RUNTIME = str(SCENE.room_usd_runtime_path or "")
@@ -24,9 +27,12 @@ def quaternion_tuple(rotation):
     return (*q.GetImaginary(), q.GetReal())
 
 
-def robot_rotation():
-    tilt = Gf.Rotation(Gf.Vec3d(0, 0, 1), Gf.Vec3d(*SETUP["robot"]["table_normal"]))
-    yaw = Gf.Rotation(Gf.Vec3d(0, 0, 1), SETUP["robot"]["yaw_degrees"])
+def robot_rotation(arm=None):
+    """Base rotation (XYZW) of an ``ArmInstance``; no argument means the scene's first arm."""
+    table_normal = SETUP["robot"]["table_normal"] if arm is None else arm.table_normal
+    yaw_degrees = SETUP["robot"]["yaw_degrees"] if arm is None else arm.yaw_deg
+    tilt = Gf.Rotation(Gf.Vec3d(0, 0, 1), Gf.Vec3d(*table_normal))
+    yaw = Gf.Rotation(Gf.Vec3d(0, 0, 1), yaw_degrees)
     return quaternion_tuple(yaw * tilt)
 
 
@@ -39,8 +45,9 @@ def _table_long_axis():
     return axis
 
 
-def camera_rotation():
-    camera = SETUP["realsense"]
+def camera_rotation(camera=None):
+    """Orientation (XYZW) of a scene camera table; no argument means the room camera."""
+    camera = SETUP["realsense"] if camera is None else camera
     if "euler_degrees" in camera:
         # USD/OpenGL camera convention: -Z forward, +Y up; XYZ degrees.
         x, y, z = camera["euler_degrees"]

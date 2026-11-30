@@ -96,12 +96,25 @@ def _env_prim_path(env, asset, index):
 
 def _ee_body(env, robot):
     """(ee body index, ee prim path in env 0) for the arm's end-effector link from arm.toml."""
-    from sim.envs.base_env_cfg import EE_LINK
+    from sim.envs.mdp.arms import scene_layout
 
-    ids, _ = robot.find_bodies(EE_LINK)
+    layout = scene_layout(env)
+    if layout is not None:
+        ee_link = layout.arm_for_entity(_entity_of(env, robot)).ee_link
+    else:
+        from sim.envs.base_env_cfg import EE_LINK as ee_link
+    ids, _ = robot.find_bodies(ee_link)
     if len(ids) != 1:
-        raise ValueError(f"Expected exactly one robot body named {EE_LINK!r}")
-    return ids[0], _env_prim_path(env, robot, 0) + "/" + EE_LINK
+        raise ValueError(f"Expected exactly one robot body named {ee_link!r}")
+    return ids[0], _env_prim_path(env, robot, 0) + "/" + ee_link
+
+
+def _entity_of(env, asset):
+    """Scene entity name of an asset (the key it has in ``env.scene``)."""
+    for name, candidate in env.scene.articulations.items():
+        if candidate is asset:
+            return name
+    raise KeyError("asset is not an articulation of this scene")
 
 
 # ---------------------------------------------------------------------------
@@ -109,18 +122,21 @@ def _ee_body(env, robot):
 # ---------------------------------------------------------------------------
 
 
-def randomize_robot_color(env, env_ids, color_names: list[str] = list(ROBOT_COLORS.keys())):
+def randomize_robot_color(env, env_ids, color_names: list[str] = list(ROBOT_COLORS.keys()),
+                          asset_name: str | None = None):
     """Randomly set robot color from predefined palette on each reset."""
     idx = torch.randint(0, len(color_names), (1,), device="cpu").item()
     selected_name = color_names[idx]
-    set_robot_color(env, ROBOT_COLORS[selected_name])
+    set_robot_color(env, ROBOT_COLORS[selected_name], asset_name)
     return selected_name
 
 
-def set_robot_color(env, rgb: tuple[float, float, float]):
-    """Set color of the arm to a desired RGB value (USD material edit, independent of physics backend)."""
+def set_robot_color(env, rgb: tuple[float, float, float], asset_name: str | None = None):
+    """Set color of an arm (default: the first) to a desired RGB value (USD material edit, independent of physics backend)."""
+    from sim.envs.mdp.arms import primary_robot
+
     with Sdf.ChangeBlock():
-        robot = env.scene["robot"]
+        robot = env.scene[asset_name] if asset_name else primary_robot(env)
         material_prim_path = robot.cfg.prim_path + "/Looks/material_a_3d_printed/Shader"
         material_prim = sim_utils.find_matching_prims(material_prim_path)[0]
         material_prim.GetAttribute("inputs:diffuse_color_constant").Set(rgb)
@@ -155,8 +171,10 @@ def reset_object_pose(
     env_ids = env_indices(env, env_ids)
     if len(env_ids) == 0:
         return
+    from sim.envs.mdp.arms import primary_robot
+
     asset = env.scene[asset_cfg.name]
-    robot = env.scene["robot"]
+    robot = primary_robot(env)
 
     # Joint reset events write DOFs before body transforms refresh; without a forward
     # update the ee pose is stale (the USD bind pose on first reset), placing the cube in mid-air.
@@ -236,7 +254,13 @@ _default_poses_cache = {}
 
 def sync_pick_place_camera_intrinsics(env, env_ids):
     """Make focal-length changes affect the OpenCV RTX lens model too."""
-    for name in ("camera_realsense_rgb", "camera_wrist_cam", "realsense_depth"):
+    from sim.envs.mdp.arms import scene_layout
+
+    layout = scene_layout(env)
+    names = ["camera_realsense_rgb", "camera_wrist_cam", "realsense_depth"]
+    if layout is not None:
+        names = [entity for camera in layout.cameras for entity in (camera.entity, camera.depth_entity) if entity]
+    for name in names:
         if name not in env.scene.sensors:  # None cfgs (e.g. realsense_depth in eval) are never spawned
             continue
         camera = env.scene[name]
@@ -313,13 +337,23 @@ def set_camera_focal_length(env, asset_cfg: SceneEntityCfg, focal_length):
                     focal_attr.Set(focal_length)
 
 
-def apply_runtime_joint_limits(env, env_ids):
-    """Startup event: write the scene runtime joint limits (scene.toml, degrees) to the sim as radians."""
-    from core.arms.joint_limits import joint_name_pairs, runtime_joint_limits
+def apply_runtime_joint_limits(env, env_ids, arm_id: str | None = None):
+    """Startup event: write an arm's runtime joint limits (scene.toml, degrees) to the sim as radians.
 
-    robot = env.scene["robot"]
-    bounds = runtime_joint_limits()
-    pairs = joint_name_pairs()
+    ``arm_id`` names the arm instance (default: the first arm); each arm has its own limits table.
+    """
+    from core.arms.joint_limits import joint_name_pairs, runtime_joint_limits
+    from core.arms.spec import load_arm_spec
+    from sim.envs.mdp.arms import scene_layout
+
+    layout = scene_layout(env)
+    if layout is None:
+        robot, bounds, pairs = env.scene["robot"], runtime_joint_limits(), joint_name_pairs()
+    else:
+        arm = layout.arm(arm_id) if arm_id else layout.primary
+        robot = env.scene[arm.entity]
+        bounds = runtime_joint_limits({"runtime_joint_limits": arm.instance.runtime_joint_limits}, arm=arm.type)
+        pairs = joint_name_pairs(load_arm_spec(arm.type)[0])
     missing = [usd for _, usd in pairs if usd not in robot.joint_names]
     if missing:
         raise ValueError(f"arm.toml joint names {missing} not in the USD articulation {robot.joint_names}")

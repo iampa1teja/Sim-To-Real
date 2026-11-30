@@ -107,11 +107,21 @@ class MirrorTests(unittest.TestCase):
         config = build(scene([left, right]))                      # the mirrored arm may come first
         by_id = {a.id: a for a in config.arms}
         self.assertEqual(by_id["left"].position, (-0.3, 0.3, 0.75))
-        self.assertEqual(by_id["left"].yaw_deg, -25.0)
+        self.assertEqual(by_id["left"].yaw_deg, 155.0)            # -25 - 2 * (-90): SO-101 forward is -y
         self.assertEqual(by_id["left"].home_joints, {"Rotation": 0.5})
         self.assertEqual(by_id["left"].table_z_m, 0.01)
         self.assertEqual(by_id["left"].prefix, "left_")
         self.assertNotIn("mirror_of", by_id["left"].extra)
+
+    def test_mirror_yaw_rule_uses_the_workspace_bearing_centre(self):
+        from core.scenes.config import forward_bearing_deg, mirror_yaw_deg
+        self.assertEqual(forward_bearing_deg("so101"), -90.0)
+        for yaw, expected in ((90.0, 90.0), (0.0, 180.0), (-90.0, -90.0), (180.0, 0.0), (45.0, 135.0)):
+            with self.subTest(yaw=yaw):
+                self.assertAlmostEqual(mirror_yaw_deg(yaw, -90.0), expected)
+        self.assertEqual(mirror_yaw_deg(-30.0, 0.0), 30.0)         # forward = +x: plain negation
+        self.assertEqual(mirror_yaw_deg(0.0, 0.0), 0.0)
+        self.assertEqual(mirror_yaw_deg(180.0, 0.0), 180.0)        # (-180, 180]
 
     def test_mirror_plane_is_table_position_y(self):
         right = dict(ARM, id="right", position=[0.0, -0.1, 0.7])

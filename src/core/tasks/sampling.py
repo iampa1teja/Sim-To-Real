@@ -200,9 +200,10 @@ def _validate_start(spec):
     if not isinstance(places, dict):
         raise _ConfigError("start.place must be a table")
     for name, place in places.items():
-        if name not in plain | spec.object_sets.keys() or not isinstance(place, dict) or "region" not in place:
+        if (name not in plain | spec.object_sets.keys() or not isinstance(place, dict)
+                or ("region" not in place and "arm" not in place)):
             raise _ConfigError(f"Invalid placement entry: {name}")
-        _validate_region(place["region"])
+        _validate_region(place.get("region", "workspace"))
         if "yaw_deg" in place and not _range(place["yaw_deg"]):
             raise _ConfigError("Invalid yaw range")
     goals = start.get("goal", {})
@@ -414,9 +415,35 @@ def _initial_q(start, rng, poses, home_q, joint_limits, joint_names, arm_joints,
     raise _SamplingError("Random initial_q exceeded max_tries")
 
 
+class _ArmPlacement:
+    """What sampling an object inside one arm's workspace needs: the arm id, its workspace and base pose."""
+
+    def __init__(self, task_spec, ref, scene_config):
+        from core.arms.spec import load_arm_spec
+        from core.scenes.frames import arm_base_transforms
+        from core.tasks.base import resolve_arm
+
+        self.arm_id = resolve_arm(task_spec, ref, scene_config)
+        arm_type = scene_config.arm(self.arm_id).type
+        self.workspace = validate_workspace(load_arm_spec(arm_type)[0].get("workspace"))
+        self.transform = arm_base_transforms(scene_config)[self.arm_id]
+        self.yaw = _math.atan2(self.transform[1, 0], self.transform[0, 0])
+
+    def to_scene(self, xy):
+        """Scene-frame xy of a point given in this arm's base frame (z is left to the table height)."""
+        return (self.transform @ _np.array([xy[0], xy[1], 0.0, 1.0]))[:2]
+
+
 def sample_start(task_spec, rng, *, reach_fn=None, home_q=None, joint_limits=None,
-                 instruction_rng=None, joint_names=None, arm_joints=None, workspace=None, tcp_fn=None):
-    """Draw a deterministic episode start."""
+                 instruction_rng=None, joint_names=None, arm_joints=None, workspace=None, tcp_fn=None,
+                 scene_config=None):
+    """Draw a deterministic episode start.
+
+    A placement with ``arm = "@role"|"<id>"`` is sampled inside that arm's ``[arm.workspace]`` (its region, default
+    ``"workspace"``, is in the arm's base frame) and transformed to the scene frame; ``reach_fn(pose, arm_id)`` is
+    then called with the arm id (placements without ``arm`` keep calling ``reach_fn(pose)``). ``scene_config``
+    defaults to the selected scene and is only read when a placement has ``arm``.
+    """
     start = task_spec.raw.get("start", {})
     target_set = task_spec.object_sets.get(task_spec.mode_object_set or task_spec.roles.get("target"))
     active = set(task_spec.objects)
@@ -473,17 +500,28 @@ def sample_start(task_spec, rng, *, reach_fn=None, home_q=None, joint_limits=Non
     for name, obj in task_spec.objects.items():
         if name in active and name not in moving:
             poses[name] = _pose(obj.position[:2], obj.position[2], _math.radians(obj.rotation_euler_degrees[2]))
+    arm_placements = {}
     for name, place in placement_order:
         obj = definitions[name]
         height = _dims(obj)[2]
         z = start.get("table_z_m", 0.0) + (0 if _bottom_origin(obj) else height / 2)
-        region = place["region"]
-        clip = _region_workspace(region, workspace)
+        arm = None
+        if "arm" in place:
+            if scene_config is None:
+                from core.scenes import load_scene
+                scene_config = load_scene()
+            if place["arm"] not in arm_placements:
+                arm_placements[place["arm"]] = _ArmPlacement(task_spec, place["arm"], scene_config)
+            arm = arm_placements[place["arm"]]
+        region = place.get("region", "workspace")
+        clip = _region_workspace(region, workspace if arm is None else arm.workspace)
         for _ in range(max_tries):
             xy = _xy(rng, region, clip)
             if xy is None:
                 continue
             yaw = _math.radians(rng.uniform(*place.get("yaw_deg", (0, 0))))
+            if arm is not None:
+                xy, yaw = arm.to_scene(xy), yaw + arm.yaw
             pose = _pose(xy, z, yaw)
             valid = True
             for other, other_pose in poses.items():
@@ -496,9 +534,10 @@ def sample_start(task_spec, rng, *, reach_fn=None, home_q=None, joint_limits=Non
                     break
             if not valid:
                 continue
-            if reach_fn is not None and name in reachable_objects:
+            if reach_fn is not None and (name in reachable_objects or arm is not None):
                 center_z = z + (height / 2 if _bottom_origin(obj) else 0)
-                if not reach_fn(_Pose((float(xy[0]), float(xy[1]), float(center_z + 0.06)), (1.0, 0.0, 0.0, 0.0))):
+                approach = _Pose((float(xy[0]), float(xy[1]), float(center_z + 0.06)), (1.0, 0.0, 0.0, 0.0))
+                if not (reach_fn(approach) if arm is None else reach_fn(approach, arm.arm_id)):
                     continue
             poses[name] = pose
             break

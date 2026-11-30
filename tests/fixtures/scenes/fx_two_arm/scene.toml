@@ -7,19 +7,19 @@ kind = "empty_table"
 [scene.table]
 size_m = [1.0, 0.6]
 height_m = 0.7
-position = [0.0, 0.1]           # mirror plane is y = 0.1
+position = [0.0, 0.0]           # mirror plane is y = 0
 
 [[scene.arms]]
 id = "left"
 type = "so101"
-mirror_of = "right"
+mirror_of = "right"             # y mirrored across the table centre, yaw mirrored -> 90 as well
 table_z_m = 0.01                # explicit keys on the mirrored arm win
 
 [[scene.arms]]
 id = "right"
 type = "so101"
-position = [-0.2, -0.1, 0.7]
-yaw_deg = 20.0
+position = [-0.35, -0.15, 0.7]  # side by side on the x = -0.5 edge side, right of the centre line
+yaw_deg = 90.0                  # forward (-y in the arm base frame) points across the table, +x
 table_z_m = 0.0
 
 [scene.arms.home_joints]

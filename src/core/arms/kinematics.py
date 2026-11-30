@@ -159,8 +159,46 @@ class IKResult:
 
 
 class KinematicChain:
+    # 4x4 (scene frame <- arm base frame); None means identity (the chain works in its own base frame).
+    _base_tf = None
+    _base_tf_inv = None
+
     @classmethod
-    def from_arm(cls, name=None):
+    def for_arm_instance(cls, config, arm_id):
+        """Chain of one arm instance of a scene; fk/tcp/ik then work in the scene frame (first arm's base frame)."""
+        from core.scenes.frames import arm_base_transforms
+
+        transforms = arm_base_transforms(config)
+        if arm_id not in transforms:
+            raise _ConfigError(f"scene '{config.name}' has no arm '{arm_id}'; arms: {list(transforms)}")
+        return cls.from_arm(config.arm(arm_id).type, base_transform=transforms[arm_id])
+
+    @property
+    def base_transform(self):
+        """4x4 (scene frame <- arm base); identity when the chain has none."""
+        return _np.eye(4) if self._base_tf is None else self._base_tf.copy()
+
+    def set_base_transform(self, base_transform):
+        """Set (or, with None, clear) the 4x4 pose of this arm's base in the frame fk/ik work in."""
+        if base_transform is None:
+            self._base_tf = self._base_tf_inv = None
+            return self
+        matrix = _np.array(base_transform, dtype=_np.float64)
+        rotation = matrix[:3, :3] if matrix.shape == (4, 4) else None
+        if (rotation is None or not _np.all(_np.isfinite(matrix)) or _np.abs(matrix[3] - (0, 0, 0, 1)).max() > 1e-9
+                or _np.abs(rotation @ rotation.T - _np.eye(3)).max() > 1e-6):
+            raise _ConfigError("base_transform must be a finite rigid 4x4 matrix")
+        if _np.array_equal(matrix, _np.eye(4)):
+            self._base_tf = self._base_tf_inv = None
+            return self
+        inverse = _np.eye(4)
+        inverse[:3, :3] = rotation.T
+        inverse[:3, 3] = -rotation.T @ matrix[:3, 3]
+        self._base_tf, self._base_tf_inv = _readonly(matrix), _readonly(inverse)
+        return self
+
+    @classmethod
+    def from_arm(cls, name=None, base_transform=None):
         spec, folder = _load_arm_spec(name)
         try:
             kin = spec["kinematics"]
@@ -170,11 +208,12 @@ class KinematicChain:
                              approach_axis=kin["approach_axis"], closing_axis=kin["closing_axis"])
         except (KeyError, TypeError) as exc:
             raise _ConfigError(f"{folder}/arm.toml: incomplete kinematics configuration") from exc
-        return cls.from_dict(load_kinematics_json(folder / kin.get("file", "kinematics.json")), **arguments)
+        return cls.from_dict(load_kinematics_json(folder / kin.get("file", "kinematics.json")),
+                             base_transform=base_transform, **arguments)
 
     @classmethod
     def from_dict(cls, data, *, q_names, chain_joints, ee_link, tcp_position_m, tcp_quat_wxyz,
-                  approach_axis, closing_axis):
+                  approach_axis, closing_axis, base_transform=None):
         try:
             self = cls()
             self.q_names, self.chain_joints = tuple(q_names), tuple(chain_joints)
@@ -229,6 +268,7 @@ class KinematicChain:
                 joint = by_child[link]
                 ancestors.add(joint.name)
                 link = joint.parent
+            self.set_base_transform(base_transform)
             self._moving = [(self._indices[j.name], j.name) for j in ordered if j.name in ancestors and j.name in self.chain_joints]
             self._evaluation = [(joint, self._indices.get(joint.name), int(_np.argmax(joint.axis)),
                                  _np.linalg.inv(joint.child_frame)) for joint in ordered]
@@ -257,8 +297,12 @@ class KinematicChain:
             poses[joint.child] = start @ rotate @ end
         return poses, origins, axes
 
+    def _to_scene(self, matrix):
+        return matrix if self._base_tf is None else self._base_tf @ matrix
+
     def link_poses(self, q) -> dict[str, _np.ndarray]:
-        return self._evaluate(self._q(q))[0]
+        poses = self._evaluate(self._q(q))[0]
+        return poses if self._base_tf is None else {link: self._base_tf @ pose for link, pose in poses.items()}
 
     def _chosen(self, poses, frame):
         if frame == "ee":
@@ -267,8 +311,11 @@ class KinematicChain:
             return poses[self._ee] @ self._tcp
         raise ValueError("frame must be tcp or ee")
 
+    def _fk_local(self, q, frame="tcp"):
+        return self._chosen(self._evaluate(self._q(q))[0], frame)
+
     def fk(self, q, frame="tcp") -> _np.ndarray:
-        return self._chosen(self.link_poses(q), frame)
+        return self._to_scene(self._fk_local(q, frame))
 
     def fk_pose(self, q, frame="tcp") -> _Pose:
         return _to_pose(self.fk(q, frame))
@@ -285,13 +332,19 @@ class KinematicChain:
 
     def jacobian(self, q, frame="tcp") -> _np.ndarray:
         poses, origins, axes = self._evaluate(self._q(q))
-        return self._jacobian(self._chosen(poses, frame)[:3, 3], origins, axes)
+        jac = self._jacobian(self._chosen(poses, frame)[:3, 3], origins, axes)
+        if self._base_tf is not None:
+            rotation = self._base_tf[:3, :3]
+            jac = _np.vstack((rotation @ jac[:3], rotation @ jac[3:]))
+        return jac
 
     def ik(self, target: _Pose, seed_q, *, weights=None, lower=None, upper=None, max_iters=200,
            tol_pos_m=5e-4, tol_rot_rad=0.02) -> IKResult:
         weights = weights or IKWeights()
         seed = self._q(seed_q).copy()
         target_matrix = _pose_matrix(target)
+        if self._base_tf_inv is not None:
+            target_matrix = self._base_tf_inv @ target_matrix
         if any(value is not None and _np.shape(value) != seed.shape for value in (lower, upper)):
             raise ValueError("IK bounds must be full-length joint vectors")
         lo = self.lower.copy() if lower is None else _np.maximum(_np.asarray(lower, dtype=float), self.lower)
@@ -360,7 +413,7 @@ class KinematicChain:
                 if cost < best_cost:
                     best, best_cost = result.x.copy(), cost
         q[free] = _np.clip(best, lo[free], hi[free])
-        transform = self.fk(q)
+        transform = self._fk_local(q)
         rotation = transform[:3, :3]
         a, c = rotation @ self._approach, rotation @ self._closing
         cp = c - float(c @ at) * at
