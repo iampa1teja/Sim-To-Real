@@ -275,7 +275,7 @@ def _plain(value):
 
 def _validate_plan(plan):
     try:
-        _require(isinstance(plan, _Mapping) and _PLAN_KEYS <= plan.keys() <= _PLAN_KEYS | {"task_mode_structure_sha256"},
+        _require(isinstance(plan, _Mapping) and _PLAN_KEYS <= plan.keys() <= _PLAN_KEYS | {"task_mode_structure_sha256", "scene_arms"},
                  "Unknown or missing schema keys")
         _require(type(plan["v"]) is int and plan["v"] == 1, "Expected plan v=1")
         for key in ("config_sha256", "task_toml_sha256"):

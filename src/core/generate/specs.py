@@ -99,7 +99,7 @@ def draw_physics(task_spec, objects, rng) -> dict:
 
 def build_spec(task, kind, attempt_index, seed, *, arm, scene, home_q, reach_fn=None, noise=None,
                weights_override=None, fps=30, joint_names=None, joint_limits=None, arm_joints=None,
-               workspace=None, tcp_fn=None):
+               workspace=None, tcp_fn=None, scene_config=None):
     kind = _Kind(kind)
     start_rng = _rng_for(seed, "start")
     mode = None
@@ -107,7 +107,8 @@ def build_spec(task, kind, attempt_index, seed, *, arm, scene, home_q, reach_fn=
         mode, task = task.select_start(seed, start_rng)
     start = task.sample_episode_start(start_rng, reach_fn=reach_fn, home_q=home_q,
                                       joint_limits=joint_limits, instruction_rng=_rng_for(seed, "instruction"),
-                                      joint_names=joint_names, arm_joints=arm_joints, workspace=workspace, tcp_fn=tcp_fn)
+                                      joint_names=joint_names, arm_joints=arm_joints, workspace=workspace, tcp_fn=tcp_fn,
+                                      **({} if scene_config is None else {"scene_config": scene_config}))
     perturbation = _draw_perturbation(task, kind, _rng_for(seed, "perturbation"), weights_override, start=start)
     drawn_noise = None
     if kind is _Kind.SUCCESS and noise is not None and _rng_for(seed, "noise").random() < noise.fraction:

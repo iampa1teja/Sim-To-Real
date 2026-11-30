@@ -144,3 +144,9 @@ steps = [
 min_distance_m = 0.01
 link_radius_m = 0.03
 priority = ["@giver", "@receiver"]
+
+# Generation (V5 R-12): failures are blind (missed grasp, an object dropped on the way), recoveries re-enter at the
+# earliest unsatisfied stage of the arm that failed.
+[task.perturbations]
+failure = [{ type = "grasp_offset", xy_m = [0.03, 0.05] }]
+recovery = [{ type = "grasp_offset", xy_m = [0.008, 0.02] }]

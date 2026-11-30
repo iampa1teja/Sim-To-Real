@@ -21,6 +21,7 @@ LABEL_FEATURES = {
 }
 
 _TOP_KEYS = set("schema_version episode_index num_frames fps task arm scene reference_frame units angle_units joint_names objects ee_pose instruction roles kind success failure_mode furthest_stage stages stage imitate phases segments perturbation recovery noise attempt fingerprints appearance source generator legacy_v1".split())
+_MULTI_ARM_KEYS = ("arms", "failure_arm", "failure_stage", "furthest_by_arm", "guard", "arm_contacts", "min_arm_distance_m")
 _FINGERPRINTS = set("scenario_key spec_fp traj_fp appearance_fp episode_fp".split())
 
 
@@ -111,10 +112,62 @@ def _coverage(runs, n, *, phases=False):
     _require(previous == n, "Runs must cover every frame")
 
 
+def _validate_multi_arm(payload):
+    """Optional two-arm fields (V5): ``arms`` (ids, types, prefixes, dataset joint names), per-episode
+    ``failure_arm`` / ``failure_stage`` / ``furthest_by_arm``, ``guard`` counts and arm-to-arm contact figures."""
+    ids = None
+    if "arms" in payload:
+        _list(payload["arms"])
+        _require(bool(payload["arms"]), "arms cannot be empty")
+        for arm in payload["arms"]:
+            _keys(arm, ("id", "type", "prefix", "joint_names"))
+            for key in ("id", "type", "prefix"):
+                _string(arm[key])
+            _require(bool(arm["id"]) and bool(arm["type"]), "Arm id and type cannot be empty")
+            _list(arm["joint_names"])
+            for name in arm["joint_names"]:
+                _string(name)
+        ids = [arm["id"] for arm in payload["arms"]]
+        _require(len(set(ids)) == len(ids), "Arm ids must be distinct")
+        names = [name for arm in payload["arms"] for name in arm["joint_names"]]
+        _require(len(set(names)) == len(names), "Dataset joint names must be distinct across arms")
+        if payload["joint_names"] is not None:
+            _require(len(payload["joint_names"]) == len(names), "joint_names and arms disagree on the joint count")
+    for key in ("failure_arm", "failure_stage"):
+        if key in payload:
+            _string(payload[key], True)
+    if payload.get("failure_arm") is not None and ids is not None:
+        _require(payload["failure_arm"] in ids, "failure_arm must be one of the arms")
+    if payload.get("failure_stage") is not None:
+        _require(payload["failure_stage"] in payload["stages"], "failure_stage must be one of the stages")
+    if payload.get("failure_stage") is not None or payload.get("failure_arm") is not None:
+        _require(payload["success"] is not True, "A successful episode has no failure_arm or failure_stage")
+    if "furthest_by_arm" in payload:
+        value = payload["furthest_by_arm"]
+        _require(type(value) is dict, "furthest_by_arm must be a mapping")
+        for arm, stage in value.items():
+            _string(arm)
+            _string(stage, True)
+            _require(stage is None or stage in payload["stages"], "furthest_by_arm names an unknown stage")
+            _require(ids is None or arm in ids, "furthest_by_arm names an unknown arm")
+    if "guard" in payload:
+        guard = payload["guard"]
+        _keys(guard, ("interventions", "by_arm"))
+        _integer(guard["interventions"], 0)
+        _require(type(guard["by_arm"]) is dict, "guard.by_arm must be a mapping")
+        for arm, count in guard["by_arm"].items():
+            _string(arm)
+            _integer(count, 0)
+    if "arm_contacts" in payload:
+        _integer(payload["arm_contacts"], 0)
+    if "min_arm_distance_m" in payload and payload["min_arm_distance_m"] is not None:
+        _number(payload["min_arm_distance_m"])
+
+
 def validate_sidecar(payload, *, num_frames=None, fps=None) -> None:
     """Validate exact schema keys, types, timelines and cross-field invariants."""
     try:
-        _keys(payload, _TOP_KEYS, ("mode", "stack_order"))
+        _keys(payload, _TOP_KEYS, ("mode", "stack_order", *_MULTI_ARM_KEYS))
         _json_tree(payload)
         _integer(payload["schema_version"], 2, 2)
         _integer(payload["episode_index"], 0)
@@ -149,6 +202,7 @@ def validate_sidecar(payload, *, num_frames=None, fps=None) -> None:
             _require("mode" in payload and all(type(name) is str for name in order)
                      and len(order) == len(payload["objects"]) and set(order) == set(payload["objects"]),
                      "Stack order must contain every active object exactly once")
+        _validate_multi_arm(payload)
         for name, obj in payload["objects"].items():
             _string(name)
             _keys(obj, ("set", "size_m", "color", "active", "role", "position", "orientation_wxyz"))

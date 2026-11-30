@@ -26,12 +26,32 @@ def read_frames(root):
             for index, table in sorted(_episode_tables(root).items())}
 
 
+def dataset_features(joint_names, cameras=None):
+    """LeRobot feature table of a generated dataset: ``observation.state`` and ``action`` named ``joint_names`` (a
+    two-arm scene: 12 names, ``left_...`` then ``right_...``), one ``observation.images.<camera>`` video per camera
+    (``cameras``: name -> ``{"height", "width"}``), and the ``label.*`` columns."""
+    names = list(joint_names)
+    vector = {"dtype": "float32", "shape": (len(names),), "names": list(names)}
+    features = {"observation.state": dict(vector)}
+    for camera, size in (cameras or {}).items():
+        features[f"observation.images.{camera}"] = dict(dtype="video", shape=(size["height"], size["width"], 3),
+                                                        names=["height", "width", "channels"])
+    features["action"] = dict(vector)
+    return features
+
+
 class LiteDatasetWriter:
-    def __init__(self, root, *, fps, joint_names):
+    """``cameras`` (name -> ``{"height", "width"}``, optional) only declares the video features: the lite format
+    stores no pixels, so the audit and the planners see the same feature table a LeRobot dataset has."""
+
+    def __init__(self, root, *, fps, joint_names, cameras=None):
         self.root, self._fps, self._names = _Path(root), fps, tuple(joint_names)
         self._buffer = []
         vector = {"dtype": "float32", "shape": [len(self._names)], "names": list(self._names)}
         features = {"action": dict(vector), "observation.state": dict(vector)}
+        for camera, size in sorted((cameras or {}).items()):
+            features[f"observation.images.{camera}"] = {"dtype": "video", "shape": [size["height"], size["width"], 3],
+                                                       "names": ["height", "width", "channels"]}
         features.update({key: {**value, "shape": list(value["shape"]), "names": list(value["names"])}
                          for key, value in _LABEL_FEATURES.items()})
         expected = dict(codebase_version="v3.0-lite", fps=fps, total_episodes=0, features=features)
@@ -114,10 +134,10 @@ class LiteDatasetWriter:
 
 
 class MemoryWriter(LiteDatasetWriter):
-    def __init__(self, root, *, fps, joint_names, crash=None, crash_on_episode=None):
+    def __init__(self, root, *, fps, joint_names, crash=None, crash_on_episode=None, cameras=None):
         if crash not in (None, "before_save", "after_save"):
             raise ValueError("Unknown writer crash mode")
-        super().__init__(root, fps=fps, joint_names=joint_names)
+        super().__init__(root, fps=fps, joint_names=joint_names, cameras=cameras)
         self._crash, self._crash_episode, self._fired = crash, crash_on_episode, False
 
     def save_episode(self):

@@ -45,7 +45,7 @@ class PlannedAttempt:
     skip: _SkipReason | None
 
 
-def iter_plan(task, master_seed, spec_fn, *, unique_across_kinds=True, near_duplicates=False):
+def iter_plan(task, master_seed, spec_fn, *, unique_across_kinds=True, near_duplicates=False, arms=None):
     seen, seen_near = set(), set()
     for index in _itertools.count():
         for kind in KINDS:
@@ -55,12 +55,12 @@ def iter_plan(task, master_seed, spec_fn, *, unique_across_kinds=True, near_dupl
             except _SamplingError:
                 yield PlannedAttempt(task, kind, index, seed, None, None, _SkipReason.SAMPLING_FAILED)
                 continue
-            key = _scenario_key(spec)
+            key = _scenario_key(spec, arms)
             mark = key if unique_across_kinds else (kind, key)
             skip = _SkipReason.SCENARIO_SEEN if mark in seen else None
             seen.add(mark)
             if near_duplicates:
-                near = _near_key(spec)
+                near = _near_key(spec, arms)
                 near_mark = near if unique_across_kinds else (kind, near)
                 if near_mark in seen_near:
                     skip = _SkipReason.SCENARIO_SEEN

@@ -44,7 +44,7 @@ MODULES = {
     "core.scripts.plan_generation": {"main"},
 }
 OPTIONAL = {"core.scripts.audit_dataset": {"build_parser"}, "core.scripts.plan_generation": {"build_parser"},
-            "core.datasets.frames": {"LITE_VERSION"}}
+            "core.datasets.frames": {"LITE_VERSION", "dataset_features"}}
 
 
 def module_path(name):

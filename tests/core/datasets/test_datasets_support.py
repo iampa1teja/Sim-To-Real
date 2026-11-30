@@ -293,6 +293,7 @@ def content_digest(root):
         if (root / top).is_dir():
             tree.update({f"{top}/{rel}": sha for rel, sha in tree_sha256(root / top).items()})
     tree.pop(AUDIT_REL, None)
+    tree.pop("meta/generation_progress.json", None)         # V5 R-12: clock times, not dataset content
     return json_sha256(tree)
 
 

@@ -54,7 +54,7 @@ def _print_plan(cfg, tasks):
 
 
 class _AttemptLimit(Exception):
-    pass
+    progress_status = "stopped"
 
 
 class _LimitedWriter:
@@ -133,11 +133,14 @@ def _run(args, cfg, tasks, parser, argv):
         from core.arms.kinematics import KinematicChain
         from core.arms.raw_mapping import RawMapping
         from core.arms.spec import load_arm_spec
+        from core.datasets.frames import dataset_features
         from core.datasets.task_meta import LABEL_FEATURES
         from core.generate.errors import GenerationError
         from core.generate.loop import run_generation, make_expert_factory, make_spec_fn
+        from core.generate.scene_run import scene_feature_names, scene_mapping
+        from core.scenes import load_scene
         from core.tasks.loader import load_task
-        from sim.generate.isaac_gen_env import IsaacGenEnv, RecorderEpisodeWriter
+        from sim.generate.isaac_gen_env import IsaacGenEnv, IsaacSceneGenEnv, RecorderEpisodeWriter
         from sim.recording.lerobot_recorder import LeRobotRecorder
         executed_total = 0
         failed = False
@@ -150,17 +153,24 @@ def _run(args, cfg, tasks, parser, argv):
                 task = load_task(name)
                 raw_env = _make_env(args, cfg, task)
                 cameras = discover_sim_cameras(raw_env) if cfg.cameras else {}
-                mapping = RawMapping.from_setup(arm=cfg.arm)
-                env = IsaacGenEnv(raw_env, task, arm=cfg.arm, mapping=mapping,
-                                  chain=KinematicChain.from_arm(cfg.arm), gripper=Gripper.from_arm(cfg.arm),
-                                  cameras=cameras, palette_rgb=task.spec.palette)
-                arm_spec = load_arm_spec(cfg.arm)[0]
-                feature_names = [f"{joint}.pos" for joint in arm_spec["lerobot"]["names"]]
-                features = {"observation.state": dict(dtype="float32", shape=(len(feature_names),), names=feature_names)}
-                for camera, size in cameras.items():
-                    features[f"observation.images.{camera}"] = dict(dtype="video", shape=(size["height"], size["width"], 3),
-                                                                    names=["height", "width", "channels"])
-                features["action"] = dict(dtype="float32", shape=(len(feature_names),), names=feature_names)
+                scene = load_scene(cfg.scene)
+                if len(scene.arms) > 1:
+                    mapping = scene_mapping(scene)
+                    env = IsaacSceneGenEnv(raw_env, task, scene=scene, mapping=mapping, cameras=cameras,
+                                           palette_rgb=task.spec.palette)
+                    feature_names = scene_feature_names(scene)
+                    arm_spec = load_arm_spec(scene.arms[0].type)[0]
+                    expert_factory = make_expert_factory(task, cfg.arm, scene=scene,
+                                                         motion_idle_steps=max(1, round(cfg.fps * 0.4)))
+                else:
+                    mapping = RawMapping.from_setup(arm=cfg.arm)
+                    env = IsaacGenEnv(raw_env, task, arm=cfg.arm, mapping=mapping,
+                                      chain=KinematicChain.from_arm(cfg.arm), gripper=Gripper.from_arm(cfg.arm),
+                                      cameras=cameras, palette_rgb=task.spec.palette)
+                    arm_spec = load_arm_spec(cfg.arm)[0]
+                    feature_names = [f"{joint}.pos" for joint in arm_spec["lerobot"]["names"]]
+                    expert_factory = make_expert_factory(task, cfg.arm, motion_idle_steps=max(1, round(cfg.fps * 0.4)))
+                features = dataset_features(feature_names, cameras)
                 recorder = LeRobotRecorder(task_name=task.instruction, repo_id=cfg.dataset_repo_id(name),
                                              dataset_root=cfg.dataset_root(name), fps=cfg.fps, device=raw_env.unwrapped.device,
                                              cameras=cameras, features=features, extra_features=LABEL_FEATURES,
@@ -169,7 +179,6 @@ def _run(args, cfg, tasks, parser, argv):
                 recorder.init_dataset()
                 maximum = args.limit_attempts-executed_total if args.limit_attempts > 0 else 0
                 limited = _LimitedWriter(writer, maximum)
-                expert_factory = make_expert_factory(task, cfg.arm, motion_idle_steps=max(1, round(cfg.fps * 0.4)))
                 try:
                     with torch.inference_mode():
                         summary = run_generation(cfg, name, env, limited,

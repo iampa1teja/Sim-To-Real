@@ -29,7 +29,7 @@ def _content_digest(root):
     for top in ("meta", "data", "videos", "task_meta"):
         for path in (root / top).rglob("*"):
             relative = path.relative_to(root).as_posix()
-            if path.is_file() and relative != "meta/audit_report.json":
+            if path.is_file() and relative not in ("meta/audit_report.json", "meta/generation_progress.json"):
                 files[relative] = _file_sha256(path)
     return _json_sha256(files)
 

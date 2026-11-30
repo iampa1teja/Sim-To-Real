@@ -9,6 +9,7 @@ from types import MappingProxyType as _MappingProxyType
 import json as _json
 import math as _math
 import time as _time
+import traceback as _traceback
 
 import numpy as _np
 
@@ -29,6 +30,7 @@ from core.generate.labels import (accept as _accept, build_phases as _build_phas
                                   build_segments as _build_segments, frame_labels as _frame_labels)
 from core.generate.manifest import (Manifest as _Manifest, ManifestLine as _ManifestLine, reconcile as _reconcile,
                                     write_plan_json as _write_plan_json)
+from core.generate.progress import ProgressReporter as _ProgressReporter
 from core.generate.perturbations import WorldPerturber as _WorldPerturber, ou_noise as _ou_noise
 from core.tasks.stack_coverage import spec_cell as _spec_cell
 from core.generate.plan import KINDS as _KINDS, iter_plan as _iter_plan, shard_attempts as _shard_attempts, shard_quota as _shard_quota
@@ -37,7 +39,7 @@ from core.generate.protocols import (AttemptStatus as _Status, EpisodeResult as 
                                      RejectionReason as _Reason, StepRecord as _StepRecord)
 from core.generate.seeds import rng_for as _rng_for
 from core.generate.specs import build_spec as _build_spec, validate_physics as _validate_physics
-from core.scenes import _generation_table_height
+from core.scenes import _generation_table_height, load_scene as _load_scene
 from core.tasks.base import CheckContext as _CheckContext, episode_objects as _episode_objects
 from core.tasks.loader import load_task as _load_task
 from core.tasks.sampling import validate_workspace as _validate_workspace
@@ -84,6 +86,11 @@ def _task_for_scene(task, scene, arm):
 
 def make_spec_fn(task, arm, *, scene, noise=None, weights_override=None, fps=30, setup=None, reach_fn=None):
     task = _task_for_scene(task, scene, arm)
+    scene_config = _load_scene(scene)
+    if len(scene_config.arms) > 1:
+        from core.generate.scene_run import make_scene_spec_fn
+        _validate_physics(task.spec)
+        return make_scene_spec_fn(task, scene_config, noise=noise, weights_override=weights_override, fps=fps)
     spec, _ = _load_arm_spec(arm)
     workspace = _validate_workspace(spec["workspace"]) if "workspace" in spec else None
     _validate_physics(task.spec)
@@ -105,14 +112,19 @@ def _finite_obs(obs):
     return all(_np.all(_np.isfinite(v)) for v in values)
 
 
-def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, perturber_rng=None):
+def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, perturber_rng=None, extras=None, arms=None):
+    """One episode. ``extras`` (a dict, optional) receives the two-arm outcome: ``failure_arm``, ``failure_stage``,
+    ``furthest_by_arm``, ``guard`` and the env's arm-to-arm distance and contact figures. ``arms`` is
+    ``[(id, type), ...]`` of a multi-arm scene: it enters the scenario key and the trajectory fingerprint."""
     task = task.for_episode(spec)
     tracker, ctx = task.make_tracker(), _CheckContext.from_spec(spec, task.spec)
-    perturber = _WorldPerturber(spec, task.spec, perturber_rng if perturber_rng is not None else _rng_for(spec.seed, "perturbation"))
+    perturber = _WorldPerturber(spec, task.spec, perturber_rng if perturber_rng is not None else _rng_for(spec.seed, "perturbation"),
+                                stage_order=task.stages if task.stage_graph.gated else None)
     noise = (_ou_noise(spec.noise, ~mapping.gripper_mask, spec.max_steps,
                        noise_rng if noise_rng is not None else _rng_for(spec.seed, "noise"))
              if spec.noise is not None else _np.zeros((spec.max_steps, len(spec.initial_q))))
     records, reentries, error, obs = [], [], None, None
+    error_text = None
     last_checks, last_state = {}, None
     done_frames = 0
     stalled = False
@@ -121,8 +133,8 @@ def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, per
         obs = env.reset(spec)
     except _SimulatedCrash:
         raise
-    except Exception:
-        error = _Reason.ENV_ERROR
+    except Exception as exc:
+        error, error_text = _Reason.ENV_ERROR, f"reset: {_where(exc)}"
     if error is None:
         expert.reset(spec, obs)
         for t in range(spec.max_steps):
@@ -148,8 +160,8 @@ def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, per
                 images = env.render()
             except _SimulatedCrash:
                 raise
-            except Exception:
-                error = _Reason.ENV_ERROR
+            except Exception as exc:
+                error, error_text = _Reason.ENV_ERROR, f"render: {_where(exc)}"
                 break
             labels = _frame_labels(tracker.stage_index, action.injected, obs.ee)
             raw_action, raw_state = mapping.to_raw(target), mapping.to_raw(obs.q)
@@ -169,8 +181,8 @@ def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, per
                     obs = env.observe()
             except _SimulatedCrash:
                 raise
-            except Exception:
-                error = _Reason.ENV_ERROR
+            except Exception as exc:
+                error, error_text = _Reason.ENV_ERROR, f"step {t}: {_where(exc)}"
                 break
     n = len(records)
     injected = [r.frame for r in records if r.injected]
@@ -190,16 +202,49 @@ def run_episode(spec, task, env, expert, writer, mapping, *, noise_rng=None, per
     traj = appearance = episode = None
     if n and error is None:
         objects0 = {name: tuple(round(float(v), 6) for v in pose.position) for name, pose in records[0].objects.items()}
-        traj = _traj_fp(_np.stack([r.action_raw for r in records]), _np.stack([r.state_raw for r in records]), objects0)
+        traj = _traj_fp(_np.stack([r.action_raw for r in records]), _np.stack([r.state_raw for r in records]), objects0,
+                        arms=arms)
         appearance = _appearance_fp({name: obj.color for name, obj in spec.objects.items() if obj.active}, spec.instruction, None, None)
         episode = _episode_fp(traj, appearance)
-    fp = _Fingerprints(_scenario_key(spec), _spec_fp(spec), traj, appearance, episode)
+    if extras is not None:
+        extras.update(_scene_extras(tracker, outcome, expert, env))
+        if error_text is not None:
+            extras["error"] = error_text
+    fp = _Fingerprints(_scenario_key(spec, arms), _spec_fp(spec), traj, appearance, episode)
     result = _EpisodeResult(spec.task, spec.kind, spec.attempt_index, spec.seed,
                             _Status.ACCEPTED if reason is None else _Status.REJECTED, reason, None, n,
                             outcome.success if outcome else None, outcome.failure_mode if outcome else None,
                             outcome.furthest_stage if outcome else None, stages,
                             tuple(r.labels.imitate for r in records), segments, onset, applied, recovery, fp)
     return result, records
+
+
+def _where(exc):
+    """``Type: message @ file:line in function`` of the innermost frame: why an attempt hit an env error."""
+    frames = _traceback.extract_tb(exc.__traceback__)
+    where = f" @ {_Path(frames[-1].filename).name}:{frames[-1].lineno} in {frames[-1].name}" if frames else ""
+    return f"{type(exc).__name__}: {exc}{where}"
+
+
+def _scene_extras(tracker, outcome, expert, env):
+    """Two-arm facts of one episode; empty for a task without a stage graph over arms and an env without arms."""
+    extras = {}
+    graph = tracker.graph
+    if graph.gated:
+        extras["furthest_by_arm"] = {arm: stage for arm, stage in tracker.furthest_by_arm.items() if arm is not None}
+        if outcome is not None:
+            extras["failure_arm"], extras["failure_stage"] = outcome.failure_arm, outcome.failure_stage
+    info = getattr(expert, "info", None)
+    if isinstance(info, dict) and "guard_interventions" in info:
+        extras["guard"] = dict(interventions=int(info["guard_interventions"]),
+                               by_arm={arm: int(n) for arm, n in info.get("guard_by_arm", {}).items()})
+    env_info = getattr(env, "info", None)
+    if isinstance(env_info, dict):
+        if "min_arm_distance_m" in env_info:
+            extras["min_arm_distance_m"] = float(env_info["min_arm_distance_m"])
+        if "arm_contacts" in env_info:
+            extras["arm_contacts"] = int(env_info["arm_contacts"])
+    return extras
 
 
 @_dataclass(frozen=True)
@@ -214,7 +259,7 @@ class GenerationSummary:
         object.__setattr__(self, "rejected", _MappingProxyType(dict(self.rejected)))
 
 
-def _sidecar(spec, task, env, result, records, index, shard, base, git_commit):
+def _sidecar(spec, task, env, result, records, index, shard, base, git_commit, *, extras=None, scene_arms=None):
     task = task.for_episode(spec)
     objects = {}
     definitions = _episode_objects(task.spec, spec)
@@ -238,6 +283,9 @@ def _sidecar(spec, task, env, result, records, index, shard, base, git_commit):
     optional = {} if spec.mode is None else {"mode": spec.mode}
     if "stack_order" in spec.goal:
         optional["stack_order"] = list(spec.goal["stack_order"])
+    if scene_arms:
+        optional["arms"] = [dict(row) for row in scene_arms]
+        optional.update({key: value for key, value in (extras or {}).items() if key != "error"})
     return dict(schema_version=2, episode_index=index, num_frames=result.num_frames, fps=spec.fps,
                 task=spec.task, arm=spec.arm, scene=spec.scene, reference_frame=f"robot base link ({base})",
                 units="m", angle_units="rad", joint_names=list(env.joint_names), objects=objects,
@@ -266,7 +314,10 @@ def _summary(lines):
     return GenerationSummary(accepted, rejected, skipped, len(lines))
 
 
-def run_generation(cfg, task_name, env, writer, *, expert_factory, mapping, spec_fn, git_commit="unknown"):
+def run_generation(cfg, task_name, env, writer, *, expert_factory, mapping, spec_fn, git_commit="unknown",
+                   progress=True, progress_interval_s=5.0):
+    """Generate ``task_name`` into ``writer.root``. ``progress`` is True (write ``meta/generation_progress.json``
+    every ``progress_interval_s`` seconds, at each accepted episode and at the end), False, or a ``ProgressReporter``."""
     task = _load_task(task_name)
     provenance = {}
     raw = task.spec.raw
@@ -277,15 +328,29 @@ def run_generation(cfg, task_name, env, writer, *, expert_factory, mapping, spec
         structure = _json.dumps({**raw, "modes": modes}, separators=(",", ":"), allow_nan=False)
         provenance["task_mode_structure_sha256"] = _sha256(structure.encode()).hexdigest()
     task = _task_for_scene(task, cfg.scene, cfg.arm)
+    scene_config = _load_scene(cfg.scene)
+    multi = len(scene_config.arms) > 1
+    arm_ids = tuple((a.id, a.type) for a in scene_config.arms) if multi else None
+    scene_arms = None
+    if multi:
+        from core.generate.scene_run import scene_arm_rows
+        scene_arms = scene_arm_rows(scene_config)
+        provenance["scene_arms"] = [[a, t] for a, t in arm_ids]
     root = _Path(writer.root)
     arm, arm_dir = _load_arm_spec(cfg.arm)
+    arm_files = {name: _file_sha256(arm_dir/name) for name in ("arm.toml", "kinematics.json")}
+    if multi:
+        for other in scene_config.arms[1:]:
+            if other.type != cfg.arm:
+                other_dir = _load_arm_spec(other.type)[1]
+                arm_files.update({f"{other.type}/{name}": _file_sha256(other_dir/name) for name in ("arm.toml", "kinematics.json")})
     totals = {kind: getattr(cfg.quotas[task_name], kind.value) for kind in _KINDS}
     shard, n = cfg.shard
     quotas = {kind: _shard_quota(value, shard, n) for kind, value in totals.items()}
     _write_plan_json(root, dict(v=1, config_sha256=cfg.sha256, config=cfg.to_json(), master_seed=cfg.master_seed,
                                git_commit=git_commit, shard=list(cfg.shard), task=task_name,
                                task_toml_sha256=_file_sha256(task.spec.task_dir / "task.toml"), arm=cfg.arm,
-                               arm_files_sha256={name: _file_sha256(arm_dir/name) for name in ("arm.toml", "kinematics.json")},
+                               arm_files_sha256=arm_files,
                                scene=cfg.scene, quotas={k.value: v for k, v in totals.items()},
                                holdout=dict(colors=list(task.spec.holdout.colors), counts=list(task.spec.holdout.counts)),
                                created_at=_datetime.now(_timezone.utc).isoformat(), **provenance))
@@ -295,56 +360,100 @@ def run_generation(cfg, task_name, env, writer, *, expert_factory, mapping, spec
     old = {(line.kind, line.attempt_index): line for line in old_lines}
     trajectories = {line.traj_fp for line in old_lines if line.status is _Status.ACCEPTED}
     accepted, executed, skips = (dict.fromkeys(_KINDS, 0) for _ in range(3))
+    rejected_n, skipped_n = dict.fromkeys(_KINDS, 0), dict.fromkeys(_KINDS, 0)
+    if progress is True:
+        progress = _ProgressReporter(root, task=task_name, shard=cfg.shard, quotas={k.value: v for k, v in quotas.items()},
+                                     interval_s=progress_interval_s)
+    reporter = progress or None
+    counts = {"attempts": 0, "current": None, "error": None}
+
+    def report(force=False):
+        if reporter is not None:
+            reporter.update(accepted={k.value: v for k, v in accepted.items()},
+                            rejected={k.value: v for k, v in rejected_n.items()},
+                            skipped={k.value: v for k, v in skipped_n.items()}, attempts=counts["attempts"],
+                            current=counts["current"], last_error=counts["error"], force=force)
+
+    def finish(status):
+        if reporter is not None:
+            reporter.finish(status, accepted={k.value: v for k, v in accepted.items()},
+                            rejected={k.value: v for k, v in rejected_n.items()},
+                            skipped={k.value: v for k, v in skipped_n.items()}, attempts=counts["attempts"],
+                            current=counts["current"], last_error=counts["error"])
+
+    report(force=True)
     attempts = _shard_attempts(_iter_plan(task_name, cfg.master_seed, spec_fn,
                                           unique_across_kinds=cfg.scenario_unique_across_kinds,
-                                          near_duplicates=True), shard, n)
-    for planned in attempts:
-        if all(accepted[k] >= quotas[k] for k in _KINDS):
-            break
-        kind = planned.kind
-        if accepted[kind] >= quotas[kind]:
-            continue
-        line = old.get((kind, planned.index))
-        if line is not None and line.spec_fp != (_spec_fp(planned.spec) if planned.spec is not None else None):
-            raise _ResumeError(f"{task_name}: stored attempt {kind.value}/{planned.index} has a different episode spec")
-        if line is None:
-            started = _time.perf_counter()
-            if planned.skip is not None:
-                fp = _Fingerprints(planned.scenario_key, _spec_fp(planned.spec) if planned.spec else None, None, None, None)
-                result = _EpisodeResult(task_name, kind, planned.index, planned.seed, _Status.SKIPPED,
-                                        planned.skip, None, 0, None, None, None, (), (), (), None, False, None, fp)
-                writer.discard_episode()
-            else:
-                if executed[kind] >= _math.ceil(cfg.max_attempt_factor*quotas[kind]):
-                    raise _AttemptBudgetExceeded(f"{task_name}: {kind.value} attempt budget exhausted")
-                spec = planned.spec
-                result, records = run_episode(spec, task, env, expert_factory(spec), writer, mapping)
-                if result.status is _Status.ACCEPTED and result.fingerprints.traj_fp in trajectories:
-                    result = _replace(result, status=_Status.REJECTED, reason=_Reason.DUPLICATE_TRAJECTORY)
-                if result.status is _Status.ACCEPTED:
-                    index = writer.episode_count()
-                    _write_sidecar(root, _sidecar(spec, task, env, result, records, index, cfg.shard, arm["links"]["base"], git_commit))
-                    saved = writer.save_episode()
-                    if saved != index:
-                        raise RuntimeError("Writer committed an unexpected episode index")
-                    result = _replace(result, episode_index=index)
-                    trajectories.add(result.fingerprints.traj_fp)
-                else:
+                                          near_duplicates=True, arms=arm_ids), shard, n)
+    try:
+        for planned in attempts:
+            if all(accepted[k] >= quotas[k] for k in _KINDS):
+                break
+            kind = planned.kind
+            if accepted[kind] >= quotas[kind]:
+                continue
+            line = old.get((kind, planned.index))
+            if line is not None and line.spec_fp != (_spec_fp(planned.spec) if planned.spec is not None else None):
+                raise _ResumeError(f"{task_name}: stored attempt {kind.value}/{planned.index} has a different episode spec")
+            counts["current"] = dict(kind=kind.value, index=planned.index)
+            detail = None
+            if line is None:
+                started = _time.perf_counter()
+                if planned.skip is not None:
+                    fp = _Fingerprints(planned.scenario_key, _spec_fp(planned.spec) if planned.spec else None, None, None, None)
+                    result = _EpisodeResult(task_name, kind, planned.index, planned.seed, _Status.SKIPPED,
+                                            planned.skip, None, 0, None, None, None, (), (), (), None, False, None, fp)
                     writer.discard_episode()
-            episode = planned.spec
-            line = _ManifestLine.from_result(result, shard=cfg.shard,
-                                              perturbation=planned.spec.perturbation.type if planned.spec and planned.spec.perturbation else None,
-                                              wall_s=_time.perf_counter()-started, mode=episode.mode if episode else None,
-                                              cell=_spec_cell(episode) if episode and task_name == "stack_cubes" else None)
-            manifest.append(line)
-        if line.status is _Status.SKIPPED:
-            skips[kind] += 1
-            if skips[kind] >= cfg.max_consecutive_skips:
-                raise _ScenarioSpaceExhausted(f"{task_name}: {kind.value} consecutive skips exhausted")
-        else:
-            executed[kind] += 1
-            skips[kind] = 0
-            if line.status is _Status.ACCEPTED:
-                accepted[kind] += 1
+                else:
+                    if executed[kind] >= _math.ceil(cfg.max_attempt_factor*quotas[kind]):
+                        raise _AttemptBudgetExceeded(f"{task_name}: {kind.value} attempt budget exhausted")
+                    spec = planned.spec
+                    extras = {}
+                    result, records = run_episode(spec, task, env, expert_factory(spec), writer, mapping,
+                                                  extras=extras, arms=arm_ids)
+                    detail = extras.get("error")
+                    if result.status is _Status.ACCEPTED and result.fingerprints.traj_fp in trajectories:
+                        result = _replace(result, status=_Status.REJECTED, reason=_Reason.DUPLICATE_TRAJECTORY)
+                    if result.status is _Status.ACCEPTED:
+                        index = writer.episode_count()
+                        _write_sidecar(root, _sidecar(spec, task, env, result, records, index, cfg.shard, arm["links"]["base"],
+                                                      git_commit, extras=extras, scene_arms=scene_arms))
+                        saved = writer.save_episode()
+                        if saved != index:
+                            raise RuntimeError("Writer committed an unexpected episode index")
+                        result = _replace(result, episode_index=index)
+                        trajectories.add(result.fingerprints.traj_fp)
+                    else:
+                        writer.discard_episode()
+                episode = planned.spec
+                line = _ManifestLine.from_result(result, shard=cfg.shard,
+                                                  perturbation=planned.spec.perturbation.type if planned.spec and planned.spec.perturbation else None,
+                                                  wall_s=_time.perf_counter()-started, mode=episode.mode if episode else None,
+                                                  cell=_spec_cell(episode) if episode and task_name == "stack_cubes" else None)
+                manifest.append(line)
+            counts["attempts"] += 1
+            if line.status is _Status.SKIPPED:
+                skipped_n[kind] += 1
+                skips[kind] += 1
+                if skips[kind] >= cfg.max_consecutive_skips:
+                    raise _ScenarioSpaceExhausted(f"{task_name}: {kind.value} consecutive skips exhausted")
+            else:
+                executed[kind] += 1
+                skips[kind] = 0
+                if line.status is _Status.ACCEPTED:
+                    accepted[kind] += 1
+                else:
+                    rejected_n[kind] += 1
+                    counts["error"] = f"{kind.value}/{planned.index} rejected: {line.reason.value}" + (f" ({detail})" if detail else "")
+            report(force=line.status is _Status.ACCEPTED)
+    except _SimulatedCrash:
+        raise                       # a killed process leaves "running" behind, as a real kill would
+    except BaseException as exc:
+        status = getattr(exc, "progress_status", "failed")      # a deliberate stop (attempt limit) says "stopped"
+        if status == "failed":
+            counts["error"] = f"{type(exc).__name__}: {exc}"
+        finish(status)
+        raise
     writer.finalize()
+    finish("completed")
     return _summary(manifest.lines())

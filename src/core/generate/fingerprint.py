@@ -70,19 +70,28 @@ def _active_objects(spec, *, near):
     return sorted(objects, key=_canonical_json)
 
 
-def scenario_key(spec) -> str:
+def _arm_ids(arms):
+    """``[[id, type], ...]`` of a multi-arm scene (V5), or None: a one-arm scene hashes exactly as in v4."""
+    return None if not arms else [[str(arm_id), str(arm_type)] for arm_id, arm_type in arms]
+
+
+def scenario_key(spec, arms=None) -> str:
     payload = {"v": 1, "task": spec.task, "arm": spec.arm, "scene": spec.scene,
                "objects": _active_objects(spec, near=False), "goal": _quantized(spec.goal, 1e-3),
                "q0": [quantize(float(q), _math.pi/360) for q in spec.initial_q], "held": spec.held_object is not None}
+    if _arm_ids(arms) is not None:
+        payload["arms"] = _arm_ids(arms)
     if spec.mode is not None:
         payload["mode"] = spec.mode
     return _json_sha256(payload)
 
 
-def near_key(spec) -> str:
+def near_key(spec, arms=None) -> str:
     payload = {"v": 1, "near": True, "task": spec.task, "arm": spec.arm, "scene": spec.scene,
                "objects": _active_objects(spec, near=True), "goal": _quantized(spec.goal, 5e-3),
                "held": spec.held_object is not None}
+    if _arm_ids(arms) is not None:
+        payload["arms"] = _arm_ids(arms)
     if spec.mode is not None:
         payload["mode"] = spec.mode
     return _json_sha256(payload)
@@ -94,7 +103,7 @@ def spec_fp(spec) -> str:
     return _json_sha256({"v": 1, "spec": _quantized(payload, 1e-4, poses=True)})
 
 
-def traj_fp(action_raw, state_raw, objects0) -> str:
+def traj_fp(action_raw, state_raw, objects0, arms=None) -> str:
     action, state = _np.asarray(action_raw, dtype=_np.float64), _np.asarray(state_raw, dtype=_np.float64)
     if action.ndim != 2 or state.shape != action.shape or not _np.all(_np.isfinite(action)) or not _np.all(_np.isfinite(state)):
         raise ValueError("Trajectories must have matching finite (N,J) arrays")
@@ -107,8 +116,11 @@ def traj_fp(action_raw, state_raw, objects0) -> str:
         if position.shape != (3,) or not _np.all(_np.isfinite(position)):
             raise ValueError("objects0 must hold finite 3-D positions")
         positions[name] = [quantize(float(c), 1e-4) for c in position]
-    return _json_sha256({"v": 1, "shape": [int(v) for v in action.shape], "action": digest(action),
-                         "state": digest(state), "objects0": positions})
+    payload = {"v": 1, "shape": [int(v) for v in action.shape], "action": digest(action),
+               "state": digest(state), "objects0": positions}
+    if _arm_ids(arms) is not None:      # per-arm columns: the arm ids are part of what the 12 columns mean
+        payload["arms"] = _arm_ids(arms)
+    return _json_sha256(payload)
 
 
 def appearance_fp(colors, instruction, light_exposure, robot_color, camera_offsets=None) -> str:

@@ -104,7 +104,8 @@ def plan_upload(root, storage, *, allow_overwrite=False):
     paths = []
     audit = root / "meta" / "audit_report.json"
     for top in ("data", "videos", "task_meta", "meta"):
-        paths.extend(sorted((p for p in (root / top).rglob("*") if p.is_file() and p not in excluded and p != audit),
+        paths.extend(sorted((p for p in (root / top).rglob("*") if p.is_file() and p not in excluded and p != audit
+                                    and p.name != "generation_progress.json"),
                             key=lambda p: p.relative_to(root).as_posix()))
     paths.append(audit)
     remote_files = storage.list_files()

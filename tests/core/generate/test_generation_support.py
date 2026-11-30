@@ -36,9 +36,10 @@ HEAVY = ("isaaclab", "isaacsim", "omni", "carb", "pxr", "warp", "lerobot", "torc
 
 
 def tree_bytes(root):
-    """{posix relative path: bytes} of every file under ``root``."""
+    """{posix relative path: bytes} of every dataset file under ``root`` (not the progress file: it carries clock times)."""
     root = Path(root)
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
+            if p.is_file() and p.name != "generation_progress.json"}
 
 
 def manifest_dicts(root, *, drop=("wall_s",)):

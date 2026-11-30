@@ -77,13 +77,14 @@ class SceneMapping:
     An arm without ``runtime_joint_limits`` in its scene entry is bounded by its kinematic-chain limits.
     """
 
-    def __init__(self, parts):
+    def __init__(self, parts, prefixes=None):
         self._parts = tuple(parts)
+        prefixes = tuple(prefixes) if prefixes is not None else ("",) * len(self._parts)
         self._cuts, start = [], 0
         for part in self._parts:
             self._cuts.append(slice(start, start + len(part.names)))
             start += len(part.names)
-        self.names = tuple(name for part in self._parts for name in part.names)
+        self.names = tuple(prefix + name for part, prefix in zip(self._parts, prefixes) for name in part.names)
         self.gripper_mask = _np.concatenate([part.gripper_mask for part in self._parts])
 
     def _apply(self, method, value):
@@ -112,7 +113,7 @@ def scene_mapping(scene):
     """``SceneMapping`` of a scene (a one-arm scene gives that arm's blocks only)."""
     from core.arms.raw_mapping import RawMapping
 
-    parts = []
+    parts, prefixes = [], []
     for arm in scene.arms:
         spec, _ = _load_arm_spec(arm.type)
         names, joints = spec["lerobot"]["names"], spec["joints"]["names"]
@@ -122,4 +123,55 @@ def scene_mapping(scene):
             runtime = {name: {"joint_min": float(_math.degrees(low)), "joint_max": float(_math.degrees(high))}
                        for name, low, high in zip(names, chain.lower, chain.upper)}
         parts.append(RawMapping.from_tables(names, arm.joint_mapping, runtime, spec["lerobot"]["gripper_joint"]))
-    return SceneMapping(parts)
+        prefixes.append(arm.prefix)
+    return SceneMapping(parts, prefixes)
+
+
+FEATURE_SUFFIX = ".pos"
+
+
+def scene_feature_names(scene):
+    """Dataset ``action`` / ``observation.state`` names of a scene: the LeRobot name with the arm prefix and ``.pos``
+    (two SO-101: ``left_shoulder_pan.pos`` ... ``right_gripper.pos``; one arm: ``shoulder_pan.pos`` as in v4)."""
+    from core.scenes.joint_names import scene_joint_names
+
+    return [name + FEATURE_SUFFIX for name in scene_joint_names(scene)[1]]
+
+
+def scene_arm_rows(scene):
+    """Sidecar ``arms`` entries: id, type, prefix and the arm's dataset joint names."""
+    from core.scenes.joint_names import arm_joint_names
+
+    prefixes = {arm.id: arm.prefix for arm in scene.arms}
+    return [dict(id=arm_id, type=next(a.type for a in scene.arms if a.id == arm_id), prefix=prefixes[arm_id],
+                 joint_names=[name + FEATURE_SUFFIX for name in lerobot])
+            for arm_id, _, lerobot in arm_joint_names(scene)]
+
+
+def scene_camera_names(scene):
+    """Dataset camera names of a scene: the room camera(s), then each arm's wrist camera (the order of
+    ``sim.envs.scene_layout.build_layout``, which a test checks; this module must not import ``sim``)."""
+    names = []
+    for key, table in scene.cameras.items():
+        explicit = table.get("entity")
+        names.append(str(explicit) if explicit is not None else
+                     "realsense_rgb" if key == "room" and scene.kind == "scanned_room" else key)
+    multi = len(scene.arms) > 1
+    names.extend(f"{arm.prefix if multi else ''}wrist_cam" for arm in scene.arms)
+    return names
+
+
+def make_scene_spec_fn(task, scene, *, noise=None, weights_override=None, fps=30):
+    """``(kind, index, seed) -> EpisodeSpec`` for a multi-arm scene: the joint vector is every arm's, in scene order."""
+    from core.generate.specs import build_spec
+    from core.scenes.frames import home_q
+    from core.scenes.joint_names import scene_joint_names
+
+    home = tuple(float(v) for v in home_q(scene))
+    names = tuple(scene_joint_names(scene)[0])
+    chains = [_KinematicChain.for_arm_instance(scene, arm.id) for arm in scene.arms]
+    limits = (_np.concatenate([c.lower for c in chains]), _np.concatenate([c.upper for c in chains]))
+    arm_type = scene.arms[0].type
+    return lambda kind, index, seed: build_spec(task, kind, index, seed, arm=arm_type, scene=scene.name, home_q=home,
+                                                noise=noise, weights_override=weights_override, fps=fps,
+                                                joint_names=names, joint_limits=limits, scene_config=scene)

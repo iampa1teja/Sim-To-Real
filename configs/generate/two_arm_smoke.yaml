@@ -1,0 +1,16 @@
+# V5 R-11 / R-12 / R-10 sim smoke: the two-arm handover on the two SO-101 table scene, 12 joints and 3 cameras.
+# The task is a test fixture, so select it with S2R_TASKS_DIR (the container command sets it):
+#   S2R_TASKS_DIR=/workspace/s2r/tests/fixtures/tasks/two_arm  s2r generate --config_path configs/generate/two_arm_smoke.yaml
+# Output goes under outputs/ (gitignored); progress is in <dst_root>/fx2_handover/meta/generation_progress.json.
+arm: so101
+scene: two_arm_table
+tasks: [fx2_handover]
+master_seed: 0
+quotas: {success: 4, failure: 2, recovery: 2}
+shard: "0/1"
+dst_root: outputs/v5_two_arm_smoke
+repo_id: "local/{task}-two-arm-smoke"
+fps: 30
+max_attempt_factor: 6.0
+max_consecutive_skips: 200
+cameras: true

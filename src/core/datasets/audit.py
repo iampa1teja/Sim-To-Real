@@ -83,6 +83,53 @@ def read_audit_report(root):
     return AuditReport(**record)
 
 
+def _expected_scene(root):
+    """The scene named in the dataset's own generation plan (None when there is no plan or it cannot be loaded)."""
+    try:
+        from core.scenes import load_scene
+        return load_scene(_read_plan_json(root)["scene"])
+    except Exception:       # a merged or moved dataset: the sidecars and info.json are all there is to check
+        return None
+
+
+def _check_layout(root, info, sidecars, frames, fail):
+    """Joint count and camera names from the dataset's own metadata (no SO-101 constants): the ``action`` and
+    ``observation.state`` features agree with the frame data and with every sidecar; a two-arm dataset (sidecars
+    carry ``arms``) matches its scene's dataset joint names and camera set, and each camera feature has a video."""
+    features = info.get("features", {}) if isinstance(info, dict) else {}
+    widths = {name: len(features[name]["names"]) for name in ("action", "observation.state")
+              if isinstance(features.get(name), dict) and features[name].get("names")}
+    if len(set(widths.values())) > 1:
+        fail("sidecars_valid", f"action and observation.state declare different joint counts: {widths}")
+    width = next(iter(widths.values()), None)
+    for index, sc in sidecars.items():
+        data = frames.get(index)
+        if data is not None and width is not None and data["action"].shape[1:] != (width,):
+            fail("sidecars_valid", f"Episode {index} has {data['action'].shape[1:]} action columns, info.json declares {width}")
+        if sc["joint_names"] is not None and width is not None and len(sc["joint_names"]) != width:
+            fail("sidecars_valid", f"Episode {index} names {len(sc['joint_names'])} joints, info.json declares {width}")
+        arms = sc.get("arms")
+        if arms is not None and "action" in widths:
+            names = [name for arm in arms for name in arm["joint_names"]]
+            if names != list(features["action"]["names"]):
+                fail("sidecars_valid", f"Episode {index}: arms' joint names differ from the action feature names")
+    multi = any("arms" in sc for sc in sidecars.values())
+    cameras = [key[len("observation.images."):] for key in features if key.startswith("observation.images.")]
+    if multi:
+        scene = _expected_scene(root)
+        if scene is not None and len(scene.arms) > 1:
+            from core.generate.scene_run import scene_camera_names, scene_feature_names
+            if "action" in widths and list(features["action"]["names"]) != scene_feature_names(scene):
+                fail("sidecars_valid", f"Action feature names differ from scene '{scene.name}'")
+            if cameras and sorted(cameras) != sorted(scene_camera_names(scene)):
+                fail("sidecars_valid", f"Camera features {sorted(cameras)} differ from scene '{scene.name}'")
+        if cameras and sidecars and not str(info.get("codebase_version", "")).endswith("-lite"):
+            for camera in cameras:
+                folder = root / "videos" / f"observation.images.{camera}"
+                if not folder.is_dir() or not any(folder.rglob("*.mp4")):
+                    fail("sidecars_valid", f"No video for camera {camera}")
+
+
 def audit_dataset(root, *, source_root=None, check_manifest=True):
     root = _Path(root)
     checks = {name: dict(name=name, passed=True, details=[]) for name in CHECKS}
@@ -113,6 +160,7 @@ def audit_dataset(root, *, source_root=None, check_manifest=True):
             raise ValueError("Invalid total_episodes")
         if indices != list(range(count)) or sorted(frames) != indices or sorted(sidecars) != indices:
             fail("counts_match", "info.json, sidecar and data episode indices differ")
+        _check_layout(root, info, sidecars, frames, fail)
     except (ValueError, OSError, TypeError, KeyError) as exc:
         fail("counts_match", f"Cannot read episode count: {exc}")
     originals = {i: sc for i, sc in sidecars.items() if sc["source"] is None}
@@ -153,7 +201,9 @@ def audit_dataset(root, *, source_root=None, check_manifest=True):
                 fail("labels_match", f"EE pose differs for episode {index}")
         try:
             fp = sc["fingerprints"]
-            traj = _traj_fp(data["action"], data["observation.state"], {name: o["position"][0] for name, o in sc["objects"].items()})
+            arms = [(arm["id"], arm["type"]) for arm in sc["arms"]] if "arms" in sc else None
+            traj = _traj_fp(data["action"], data["observation.state"], {name: o["position"][0] for name, o in sc["objects"].items()},
+                            arms=arms)
             appearance = _appearance_fp({name: o["color"] for name, o in sc["objects"].items()}, sc["instruction"],
                                          sc["appearance"]["light_exposure"], sc["appearance"]["robot_color"],
                                          sc["appearance"].get("camera_offsets"))

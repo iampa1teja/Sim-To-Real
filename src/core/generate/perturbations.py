@@ -210,8 +210,10 @@ def _bottom(obj):
 
 
 class WorldPerturber:
-    def __init__(self, spec, task_spec, rng):
+    def __init__(self, spec, task_spec, rng, stage_order=None):
+        """``stage_order``: the tracker's stage order of a stage-graph task (``[task.stages]`` does not exist there)."""
         self._spec, self._task, self._rng = spec, task_spec, rng
+        self._order = None if stage_order is None else tuple(stage_order)
         self._objects = _episode_objects(task_spec, spec)
         self._context = _CheckContext.from_spec(spec, task_spec)
         self.applied = False
@@ -223,7 +225,7 @@ class WorldPerturber:
         p = self._spec.perturbation
         if p is None or p.group is not _Group.WORLD or self.applied or self._disabled:
             return False
-        stages = self._task.raw["stages"]["order"]
+        stages = self._order if self._order is not None else self._task.raw["stages"]["order"]
         index = stages.index(p.onset_stage) if p.onset_stage is not None else -1
         if self._latch is None and progress.furthest_index >= index:
             self._latch = t
