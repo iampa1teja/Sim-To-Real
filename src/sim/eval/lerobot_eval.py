@@ -111,6 +111,8 @@ def load_yaml_config(path):
                 out["rename_map"] = json.dumps(item) if item else None
             elif key == "eval" and name == "splits":
                 out["splits"] = ",".join(item) if isinstance(item, (list, tuple)) else item
+            elif name == "async_inference" and not isinstance(item, bool):
+                raise ValueError(f"{path}: {key}.async_inference must be true or false, not {item!r}")
             elif key == "run" and name == "gui":
                 out["headless"] = not item
             else:
@@ -174,6 +176,13 @@ def _build_parser():
                         help="Query every M steps and average overlapping predictions, favouring older chunks (0: off)")
     parser.add_argument("--te_decay", type=_nonnegative_float, default=0.01,
                         help="Temporal ensemble weights exp(-k*i), i=0 oldest")
+    parser.add_argument("--async_inference", action=argparse.BooleanOptionalAction, default=True,
+                        help="query the policy on a worker thread (default); --no-async_inference blocks each "
+                             "env step on the query, the legacy lock-step behaviour")
+    parser.add_argument("--refill_seconds", type=_nonnegative_float, default=0.5,
+                        help="async: request a new chunk when this much buffered playback remains")
+    parser.add_argument("--starvation_grace", type=_nonnegative_float, default=1.0,
+                        help="async: fault if no fresh action arrives for this many seconds")
     parser.add_argument("--log_timing", action="store_true", help="Write per-action CSV and print latency/jerk summary")
     parser.add_argument("--timing_csv", default="", help="Timing CSV path (default: outputs/timing/sim_<timestamp>.csv)")
     parser.add_argument("--episode_length_s", type=_positive_float, default=None,
@@ -259,6 +268,8 @@ def parse_args(argv=None):
         parser.error("prefetch_steps must be less than action_horizon * action_repeat")
     if args.temporal_ensemble and args.blend_steps:
         parser.error("temporal_ensemble and blend_steps are mutually exclusive")
+    if args.temporal_ensemble and args.async_inference:
+        parser.error("temporal_ensemble is unsupported with async_inference; pass --no-async_inference")
     # Always enable cameras: the policy reads them and videos record them.
     args.enable_cameras = True
     args.kit_args = rendering_kit_args(args.kit_args)
@@ -448,6 +459,9 @@ def _evaluate(args_cli, simulation_app):  # noqa: C901
         if not sep or not key:
             raise ValueError(f"Invalid --policy_option {item!r}: expected KEY=VALUE")
         policy_options[key] = value
+    # Async playback runs on wall-clock time while the sim steps as fast as it renders, so a slow server
+    # shows up as held targets (and a fault past --starvation_grace); --no-async_inference restores the
+    # deterministic lock-step query that fixed benchmarks used before.
     policy = SimRemotePolicy(
         mapping, cameras, rename_map,
         policy_name=args_cli.policy,
@@ -459,6 +473,9 @@ def _evaluate(args_cli, simulation_app):  # noqa: C901
         action_horizon=args_cli.action_horizon,
         action_repeat=action_repeat,
         lang_instruction=args_cli.lang_instruction,
+        async_inference=args_cli.async_inference,
+        refill_seconds=args_cli.refill_seconds,
+        starvation_grace=args_cli.starvation_grace,
         **smoothing_kwargs,
         **grasp_kwargs,
     )
@@ -802,7 +819,9 @@ def _evaluate(args_cli, simulation_app):  # noqa: C901
         try:
             if video_recorder is not None:
                 video_recorder.close()
-            if smoothing_kwargs.get("log_timing") or grasp_config.enabled:
+            if policy.async_inference:
+                policy.close()  # stops the worker and closes its socket; includes close_timing
+            elif smoothing_kwargs.get("log_timing") or grasp_config.enabled:
                 policy.close_timing()
         finally:
             try:

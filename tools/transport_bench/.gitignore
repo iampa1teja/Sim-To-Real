@@ -1,0 +1,7 @@
+.venv/
+.venv-gpu/
+results/
+checkpoints/
+__pycache__/
+*.log
+standalone.server.json

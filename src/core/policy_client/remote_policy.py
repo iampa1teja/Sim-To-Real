@@ -65,6 +65,10 @@ class RemotePolicy:
         timeout_ms: int = 15000,
         action_repeat: int = 1,
         mapping=None,
+        async_inference: bool = True,
+        refill_seconds: float = 0.5,
+        starvation_grace: float = 1.0,
+        clock=None,
     ):
         if not isinstance(action_repeat, int) or isinstance(action_repeat, bool) or action_repeat < 1:
             raise ValueError("action_repeat must be a positive integer")
@@ -88,9 +92,12 @@ class RemotePolicy:
         self._action_horizon = action_horizon
         self._action_repeat = action_repeat
         self._effective_action_horizon = action_horizon * action_repeat
-        self.lang_instruction = lang_instruction
+        self._lang_instruction = lang_instruction
+        self._async = None
+        self.async_inference = bool(async_inference)
         self._action_queue: deque = deque()
         self._client = None
+        self.server_info = None
         self.policy_cameras = None
         self.joint_transform = None
         self.inference_calls = 0
@@ -102,14 +109,83 @@ class RemotePolicy:
             path = timing_csv or f"outputs/timing/policy_{datetime.now():%Y%m%d_%H%M%S_%f}.csv"
             self._timing = TimingLog(path, self.joint_keys)
         self._smoothing = (SimulationSmoother(options, self._effective_action_horizon, self.joint_keys,
-                                              self._timing, grasp=self.grasp) if options.enabled else None)
+                                              self._timing, grasp=self.grasp)
+                           if options.enabled and not self.async_inference else None)
+        if self.async_inference:
+            from .async_worker import AsyncInference
+
+            gripper_indices = tuple(i for i, key in enumerate(self.joint_keys) if key == "gripper.pos")
+            self._async = AsyncInference(
+                self._build_client, self._initialize_client,
+                lambda actions: self._decode_action_chunk(actions, full_chunk=True),
+                self.joint_keys, self._effective_action_horizon, control_dt, options,
+                timeout=timeout_ms / 1000, refill_seconds=refill_seconds,
+                starvation_grace=starvation_grace, clock=clock, gripper_indices=gripper_indices,
+                grasp=self.grasp, timing=self._timing, seed_per_episode=seed_per_episode,
+                episode_seed=episode_seed)
+
+    @property
+    def lang_instruction(self):
+        return self._lang_instruction
+
+    @lang_instruction.setter
+    def lang_instruction(self, text):
+        self.set_instruction(text)
+
+    @property
+    def last_tick(self):
+        """Provenance of the last async tick (held, action_age_ms, chunk_id, ...); None in sync mode."""
+        return self._async.last_tick if self._async is not None else None
+
+    def cancel(self):
+        """Stop async playback immediately; reset is required to resume. No-op in sync mode."""
+        if self._async is not None:
+            self._async.cancel()
+
+    def record_applied_target(self, action):
+        """Tell async playback the bounded target the caller actually dispatched. No-op in sync mode."""
+        if self._async is not None:
+            self._async.applied(action)
+
+    def set_instruction(self, text):
+        """Change the instruction; async playback and any in-flight reply for the old task are discarded."""
+        if not isinstance(text, str):
+            raise TypeError("instruction must be a string")
+        if self._async is not None:
+            with self._async.lock:
+                self._lang_instruction = text
+                self._async.instruction_changed()
+        else:
+            self._lang_instruction = text
 
     @property
     def client(self):
+        if self._async is not None:
+            raise RuntimeError("The async policy client belongs exclusively to its worker thread")
         return self._client
+
+    def _build_client(self):
+        return build_plugin_client(
+            self._policy_name, self.joint_keys, host=self._host, port=self._port,
+            timeout_ms=self._timeout_ms, api_token=self._api_token, policy_options=self._policy_options)
+
+    @staticmethod
+    def _initialize_client(client):
+        return dict(server_info=check_server(client),
+                    cameras=list(getattr(client.policy, "cameras", None) or []),
+                    joint_transform=getattr(client.policy, "joint_transform", None))
 
     def connect(self):
         """Connect to the policy server and check it serves the configured policy."""
+        if self._async is not None:
+            metadata = self._async.connect()
+            self.server_info = metadata["server_info"]
+            self.joint_transform = metadata["joint_transform"]
+            if self._policy_name == MOLMO:
+                self.policy_cameras = metadata["cameras"]
+                print(f"[INFO]: Molmo camera inputs: {self.policy_cameras}", flush=True)
+            print(f"[INFO]: Async policy server connected ({self._policy_name} at {self._host})", flush=True)
+            return
         self._client = build_plugin_client(
             self._policy_name, self.joint_keys, host=self._host, port=self._port,
             timeout_ms=self._timeout_ms, api_token=self._api_token, policy_options=self._policy_options)
@@ -121,11 +197,15 @@ class RemotePolicy:
             print(f"[INFO]: Policy joint transform: {self.joint_transform}")
         print(f"[INFO]: Connecting to the {self._policy_name} policy server at "
               f"{self._host}:{self._client.client.port}...")
-        check_server(self._client)
+        self.server_info = check_server(self._client)
         print("[INFO]: Policy server connected")
 
     def reset(self, seed=None):
         """Reset state; a benchmark seed must be acknowledged by the server."""
+        if self._async is not None:
+            self._async.reset(seed)
+            self.inference_calls = 0
+            return
         self._client.reset()
         if self.grasp is not None:
             self.grasp.reset()
@@ -143,6 +223,8 @@ class RemotePolicy:
     @property
     def steps_until_query(self):
         """Control steps until the next observation is queried (for rendering)."""
+        if self._async is not None:
+            return 0  # async consumers need current observations, including during refill
         return (self._smoothing.steps_until_query if self._smoothing is not None
                 else len(self._action_queue))
 
@@ -151,6 +233,15 @@ class RemotePolicy:
             self.grasp.close()
         if self._timing is not None:
             self._timing.close()
+
+    def close(self):
+        """Close the session; async sockets are closed on their worker thread."""
+        if self._async is not None:
+            self._async.close()
+        self.close_timing()
+        if self._client is not None:
+            self._client.client.close()
+            self._client = None
 
     def _decode_action_chunk(self, action_chunk, full_chunk=False):
         """(T, J) targets -> one {joint key: value} per control tick, each target repeated action_repeat times.
@@ -183,6 +274,10 @@ class RemotePolicy:
         queried, so callers can defer image conversion. measured_gripper (raw units) is required when grasp
         control is enabled.
         """
+        if self._async is not None:
+            action = self._async.tick(make_input, measured_gripper)
+            self.inference_calls = self._async.calls
+            return action
         if self.grasp is not None:
             self.grasp.measured = float(measured_gripper)
         if self._smoothing is not None:

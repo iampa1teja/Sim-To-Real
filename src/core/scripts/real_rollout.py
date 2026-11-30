@@ -100,6 +100,7 @@ def run_episode(robot, policy, joint_keys, cameras, settings, *, should_stop=lam
     next_tick = started
     step = 0
     status, detail = "completed", ""
+    start_guard = True  # async playback holds the measured pose first: guard the first fresh target instead
     while step < max_steps:
         if should_stop():
             status = "stopped"
@@ -125,7 +126,9 @@ def run_episode(robot, policy, joint_keys, cameras, settings, *, should_stop=lam
         except Exception as error:
             status, detail = "policy_error", repr(error)
             break
-        if step == 0:
+        tick = getattr(policy, "last_tick", None)
+        if start_guard and not getattr(tick, "held", False):
+            start_guard = False
             gap = float(np.max(np.abs(target - state)))
             if gap > settings.max_start_error:
                 status = "start_too_far"
@@ -133,6 +136,7 @@ def run_episode(robot, policy, joint_keys, cameras, settings, *, should_stop=lam
                 break
         if settings.enable_motion:
             try:
+                getattr(policy, "record_applied_target", lambda _: None)(dict(zip(joint_keys, target.tolist())))
                 robot.send_action(dict(zip(joint_keys, target.tolist())))
             except Exception as error:
                 status, detail = "robot_error", f"send_action failed: {error!r}"
@@ -147,6 +151,7 @@ def run_episode(robot, policy, joint_keys, cameras, settings, *, should_stop=lam
             sleep(delay)
         else:
             next_tick = clock()  # overran the tick: do not catch up with a burst of commands
+    getattr(policy, "cancel", lambda: None)()  # async: nothing may play after the episode ends
     return EpisodeResult(status, step, round(clock() - started, 3), detail)
 
 
@@ -168,6 +173,24 @@ def write_report(path, header, episodes):
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
+
+def _nonnegative_float(value):
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError("must be finite and nonnegative")
+    return number
+
+
+def add_async_arguments(parser):
+    """Async policy playback flags; async is the default, --no-async_inference selects the blocking client."""
+    parser.add_argument("--async_inference", action=argparse.BooleanOptionalAction, default=True,
+                        help="query the policy on a worker thread while the arm keeps moving (default); "
+                             "--no-async_inference blocks the control loop on every query")
+    parser.add_argument("--refill_seconds", type=_nonnegative_float, default=0.5,
+                        help="async: request a new chunk when this much buffered playback remains")
+    parser.add_argument("--starvation_grace", type=_nonnegative_float, default=1.0,
+                        help="async: fault if no fresh action arrives for this many seconds")
 
 
 def build_parser():
@@ -203,6 +226,7 @@ def build_parser():
     parser.add_argument("--fps", type=int, default=int(env("CONTROL_FPS", "30")))
     parser.add_argument("--output", default="", help="report folder (default outputs/real_rollout/<timestamp>)")
     parser.add_argument("--no_prompt", action="store_true", help="do not ask for resets or outcomes (outcomes unlabeled)")
+    add_async_arguments(parser)
     return parser
 
 
@@ -274,7 +298,8 @@ def make_policy(args):
     return RemotePolicy([f"{name}.pos" for name in FOLLOWER_JOINTS], policy_name=args.policy, host=args.policy_host,
                         port=args.policy_port, action_horizon=args.action_horizon,
                         lang_instruction=args.lang_instruction, control_dt=1 / args.fps, policy_options=options,
-                        mapping=mapping)
+                        mapping=mapping, async_inference=args.async_inference,
+                        refill_seconds=args.refill_seconds, starvation_grace=args.starvation_grace)
 
 
 def ask(prompt, input_fn, allowed):
@@ -344,7 +369,7 @@ def main(argv=None, *, follower_factory=connect_follower, policy_factory=make_po
         if episodes or policy is not None:
             write_report(output / "report.json", header, episodes)
         if policy is not None:
-            policy.close_timing()
+            getattr(policy, "close", policy.close_timing)()  # RemotePolicy.close also stops the async worker
         if follower is not None:
             follower.disconnect()
     print(f"Report: {output / 'report.json'}", flush=True)
