@@ -106,6 +106,16 @@ class ZmqSimClient:
                      timeout_s: float = 120.0) -> dict[str, Any]:
         return self.request("object_views", timeout_s=timeout_s, object=object_id, n=n, width=width, height=height)
 
+    def dry_run(self, task: str, scene: str, *, episodes: int = 5, seed: int = 0, video: bool = True,
+                video_dir: str | None = None, tasks_dir: str | None = None, scenes_root: str | None = None,
+                timeout_s: float | None = None) -> dict[str, Any]:
+        """Run ``episodes`` success-kind expert episodes of ``task`` in the worker (paths are container paths)."""
+        args: dict[str, Any] = {"task": task, "scene": scene, "episodes": episodes, "seed": seed, "video": video}
+        for key, value in (("video_dir", video_dir), ("tasks_dir", tasks_dir), ("scenes_root", scenes_root)):
+            if value is not None:
+                args[key] = value
+        return self.request("dry_run", timeout_s=timeout_s or 300.0 + 150.0 * episodes, **args)
+
     def shutdown(self) -> None:
         self.request("shutdown", timeout_s=PING_TIMEOUT_S)
 

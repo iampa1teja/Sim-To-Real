@@ -362,6 +362,7 @@ def write_plan_json(root, plan) -> dict:
             _json.dump(plain, stream, indent=2, sort_keys=True, allow_nan=False)
             stream.flush()
             _os.fsync(stream.fileno())
+        _os.chmod(temporary, 0o644)  # temp files are 0600; readable outside the container
         _os.replace(temporary, path)
     finally:
         if temporary is not None:

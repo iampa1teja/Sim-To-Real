@@ -11,13 +11,13 @@ import pyarrow as _pa
 import pyarrow.parquet as _pq
 
 from core.datasets._audit_record import _atomic_text
-from core.datasets.streaming import _episode_tables
 from core.datasets.task_meta import LABEL_FEATURES as _LABEL_FEATURES
 from core.generate.fake_env import SimulatedCrash as _SimulatedCrash
 from core.generate.protocols import FrameLabels as _FrameLabels
 
 
 def read_frames(root):
+    from core.datasets.streaming import _episode_tables  # lazy: streaming also holds container-only helpers
     return {index: {name: _np.asarray(table.column(name).to_pylist(), dtype=dtype).reshape(table.num_rows, *shape)
                     for name, dtype, shape in (
                         ("action", _np.float32, (-1,)), ("observation.state", _np.float32, (-1,)),
@@ -119,6 +119,7 @@ class LiteDatasetWriter:
             _pq.write_table(table, temporary)
             with open(temporary, "rb") as stream:
                 _os.fsync(stream.fileno())
+            _os.chmod(temporary, 0o644)  # mkstemp makes 0600; readable outside the container
             _os.replace(temporary, path)
         finally:
             _Path(temporary).unlink(missing_ok=True)

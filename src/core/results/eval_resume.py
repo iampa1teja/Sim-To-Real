@@ -21,6 +21,7 @@ def write_report(path, report):
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
+        os.chmod(temporary, 0o644)  # temp files are 0600; readable outside the container
         os.replace(temporary, path)
     finally:
         if temporary is not None:

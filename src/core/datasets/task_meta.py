@@ -321,6 +321,7 @@ def _write_text_atomic(path, text):
             stream.write(text)
             stream.flush()
             _os.fsync(stream.fileno())
+        _os.chmod(temporary, 0o644)  # temp files are 0600; readable outside the container
         _os.replace(temporary, path)
     finally:
         if temporary is not None:

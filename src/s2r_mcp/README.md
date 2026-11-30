@@ -1,4 +1,4 @@
-# s2r_mcp: MCP server for scenes, objects and checks
+# s2r_mcp: MCP server for scenes, objects, checks, tasks and datasets
 
 A simulator-free [MCP](https://modelcontextprotocol.io) server (official `mcp` Python SDK, FastMCP API, pydantic v2).
 External agents (Claude Code, other MCP clients) build SO-101 scenes and objects with it. It never imports
@@ -37,6 +37,12 @@ python -m s2r_mcp`, `PYTHONPATH=src`).
 | `check_scene` | scene loads, arms placed, placed objects exist and pass, lie on the table, arm workspaces overlap the table, settle |
 | `preview_scene` | Render the room camera and every wrist camera in the sim worker: one PNG image content per camera plus a JSON summary (needs a sim worker) |
 | `preview_object` | Render one object from N cameras around it (needs a sim worker) |
+| `list_tasks`, `get_task` | Tasks (`tasks/*/task.toml`): arm roles, objects, stage graph (order, parallel groups, sync points), checks, expert steps, failure rules |
+| `validate_task` | Named results: schema, stage_graph, scene, roles, expert_program, reachability (see Tasks) |
+| `dry_run_task` | Job: N success-kind expert episodes, success rate, failed stage and arm histograms, mp4 per episode on the sim backend |
+| `start_generation` | Job: dataset generation from a config file or an inline config, backend `fake` or `sim` |
+| `job_status`, `list_jobs`, `cancel_job`, `job_logs` | Follow, list, stop and read the log of a job |
+| `list_datasets`, `dataset_summary` | Datasets under `outputs/` (or `$S2R_DATASETS`); episodes per kind, failure stages and arms, joints, cameras, audit |
 
 Scene edits go through `core.scenes.writer.write_scene`: the new `scene.toml` is validated with `load_scene` on a
 temp copy and only then replaces the file, so an invalid edit never lands. A scene created with `create_scene`
@@ -53,7 +59,7 @@ answers a ZMQ REP socket with msgpack maps (`{"op": ...}` -> `{"ok": true, "resu
 export S2R_SIM_WORKER=tcp://127.0.0.1:5590    # host side (the container uses host networking)
 ```
 
-Ops: `ping`, `settle_object` (an object id or a usd path under `objects/`; drops it on a flat ground, reports rested,
+Ops: `ping`, `dry_run` (task, scene, episodes, seed, video, video_dir, tasks_dir, scenes_root: see Task tools), `settle_object` (an object id or a usd path under `objects/`; drops it on a flat ground, reports rested,
 settle time, final pose, penetration, physics mass, collision), `settle_scene`, `preview`, `object_views`, `shutdown`.
 The worker warms up (settles two library objects and renders one; skipping the render warm-up made the first scene env with a placed object crash Isaac with a segfault) before it prints `READY`, so the first real settle is not a cold one
 (a cold first settle takes 6 to 12 s; warm ones take about 1 s; the first preview of a scene takes 10 to 45 s while
@@ -65,6 +71,73 @@ folders for the worker and the MCP server (the container mounts the repo, so rep
 
 `sim_client.py` is the host side (`ZmqSimClient`: REQ socket, timeouts, the socket is re-created after a timeout because
 REQ is in lockstep). It imports only pyzmq and msgpack.
+
+## Jobs
+
+Long work is a job. A tool that starts one (`start_generation`, `dry_run_task`) returns a job id within 2 s; the work
+runs in a child process (`python -m s2r_mcp.job_runner <job file>`, own session) and the MCP process never imports sim
+code. One JSON file per job in `jobs/` (`$S2R_MCP_JOBS_DIR`): `id` (sortable, `j<UTC time>-<4 hex>`), `kind`
+(`generation` | `dry_run`), `params`, `state`, `created_at` / `started_at` / `finished_at`, `pid` / `pgid`, `log_path`
+(`jobs/<id>.log`, stdout and stderr of the runner), `result`, `error {code, message}`. Writes are atomic (temp file +
+`os.replace`) and read-modify-write cycles hold a lock; a runner never overwrites `cancelled`.
+
+States: `queued` -> `running` -> `succeeded` | `failed` | `cancelled`.
+
+* `job_status` also detects a dead runner: the pid is gone while the job is queued or running -> `failed`, code
+  `job_error`. For a generation it adds the run's `meta/generation_progress.json` (counts per kind, attempts, eta, summary).
+* `cancel_job` sets `cancelled`, sends SIGTERM to the runner's process group, SIGKILL after 5 s, and for the sim backend
+  also stops the container-side process (`docker exec <container> pkill -f <job config path>`; killing a `docker exec`
+  client alone leaves the process running in the container). A finished job is left alone (`cancelled: false`).
+* `job_logs` returns the last N lines; `list_jobs` filters by state and kind, newest first.
+* Job files stay until you delete them. A dry run's sim worker request cannot be interrupted: cancelling stops the runner
+  and the result is dropped, but the worker finishes the episode it is in.
+
+## Generation tools
+
+`start_generation(config_path | config, backend, limit_attempts, dst_root)`. An inline config is `{task, scene, quotas
+{success, failure, recovery}, master_seed, shard "i/n", dst_root, cameras}` (arm type: the scene's first arm).
+The config is validated before anything is queued (`load_generate_config`, scene and task load, the task's arm roles
+exist in the scene, the arm type is in the scene); a bad one returns `validation_failed` and no job exists.
+`dst_root` must lie under the datasets folder (`outputs/`, or `$S2R_DATASETS`); the dataset is `<dst_root>/<task>`, and an
+existing one is resumed by the generation loop (same seed, same manifest). Default `outputs/<task>-<job id>`.
+
+* **fake**: the runner runs `core.generate.loop.run_generation` on the kinematic `FakeEnv` / `MultiArmFakeEnv` with
+  `LiteDatasetWriter`. No physics, no pixels (cameras are declared as features only), but the same expert, labels,
+  fingerprints, manifest, sidecars and progress file as a sim run. Seconds per episode.
+* **sim**: `docker exec -w /workspace/s2r [-e S2R_SCENE_DIR=..] <container> /usr/local/bin/s2r-entrypoint scripted_generate
+  --config_path <config> [--limit_attempts N]`. The container is `$S2R_SIM_CONTAINER` (default `s2r-sim`), the docker binary
+  `$S2R_DOCKER`. It sees the repository only (`/workspace/s2r`), so the datasets folder, scenes folder and
+  `$S2R_TASKS_DIR` must be under the repo; paths are mapped and anything outside is refused with `validation_failed`. A
+  stopped container fails the job with `sim_unavailable`. Output goes to the job log.
+
+`dataset_summary(root)` reports episodes per kind, failure stages and failing arms (from the sidecars), the joint names and
+camera names of the dataset, and the audit: it reuses a current passing `meta/audit_report.json` and otherwise runs
+`audit_dataset` on the CPU and writes the report. `list_datasets` lists every dataset under the datasets folder.
+
+## Task tools
+
+`validate_task(task, scene=None, samples=50)` returns named results (`passed` | `failed` | `skipped`, with a reason):
+
+| Check | Fails when |
+|---|---|
+| `schema` | `task.toml` does not load (unknown or missing keys, bad regions, no variants, ...) |
+| `stage_graph` | cycle, unknown stage in `after`, unknown arm role, a stage without a check |
+| `scene` | no scene (given, or the scene with the fewest arms that has the arms the task needs) |
+| `roles` | an arm of `[task.arm_roles]` or of the stage graph is not an arm of the scene |
+| `expert_program` | the expert steps do not parse for the scene's arms (the message names unknown skills) |
+| `reachability` | fewer than 90 % of `samples` sampled starts are reachable: each object that must be reachable (`start.reachable`, default the target, plus every placement with `arm = ...`) is IK-checked with its arm's `KinematicChain.for_arm_instance`, tool pointing down 6 cm above the object. Reports `reachable_fraction` and `failing_objects` |
+
+A failing check skips the checks that depend on it. `dry_run_task(task, scene, episodes=5, backend, seed=0)` refuses a task
+that cannot load or whose arm roles the scene lacks (no job), otherwise queues a job. Result (both backends): `task`,
+`scene`, `backend`, `episodes`, `successes`, `success_rate`, `stages`, `outcomes` (one per episode: `success`, `status`,
+`reason`, `failure_mode`, `furthest_stage`, `failure_stage`, `failure_arm`, `failed_stage`, `frames`, `video`),
+`failed_stage_histogram`, `failed_arm_histogram`, `videos`, `wall_time_s`.
+
+* **fake**: success-kind episodes on the kinematic env, no noise or perturbation, no videos.
+* **sim**: one `dry_run` request to the sim worker over ZMQ (`S2R_SIM_WORKER`); the worker builds the task's generate env in
+  its loaded app, runs the expert like scripted generation, renders the room camera and writes one mp4 per episode
+  (H.264, at most 300 frames) under `<job folder>/videos/` (inside the repo; `outputs/dry_runs/<id>/` otherwise).
+  Isaac is never started per call. No worker: the job fails with `sim_unavailable`.
 
 ## Protected scenes
 
@@ -94,6 +167,11 @@ path to a tool, so no tool can skip it.
 | `S2R_MCP_LOG_DIR` | call log folder (default: repo `logs/`) |
 | `S2R_MCP_IMPORT_DIRS` | folders `import_mesh` may read, `os.pathsep` separated (default: repo `imports/`) |
 | `S2R_SIM_WORKER` | sim worker endpoint, e.g. `tcp://127.0.0.1:5590` |
+| `S2R_MCP_JOBS_DIR` | job files and logs folder (default: repo `jobs/`) |
+| `S2R_DATASETS` | datasets folder generation may write to and the dataset tools may read (default: repo `outputs/`) |
+| `S2R_TASKS_DIR` | tasks folder (default: repo `tasks/`); forwarded to the container for the sim backend |
+| `S2R_SIM_CONTAINER`, `S2R_DOCKER` | container name (default `s2r-sim`) and docker binary (default `docker`) for the sim backend |
+| `S2R_SIM_GENERATE_CMD` | the generation program after the entrypoint (default `scripted_generate`; `python -m sim.generate.scripted_generate` for an image that lacks the console scripts) |
 
 ## Safety (M-8)
 
@@ -102,6 +180,10 @@ is imported at all. `tests/mcp/test_mcp_import_graph.py` walks the transitive in
 under `src/s2r_mcp` and fails if it reaches `sim.*`, `core.scripts.real_rollout`,
 `core.calibration.calibrate_arm`, `core.calibration.check_calibration`, `core.policy_client`, `serial`,
 `lerobot`, `feetech`, `dynamixel` or `scservo`; it also imports the server in a subprocess and checks `sys.modules`.
+
+Job tools, too, never touch real hardware: the runner modules (`job_runner`, `fake_runs`, `container`, `jobs`) are part of the
+import-graph test. The sim backend reaches the container only through `docker exec` of the existing generation script, and
+dry runs only through the worker's ZMQ socket.
 
 ## Tests
 

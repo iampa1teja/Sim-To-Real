@@ -45,6 +45,7 @@ def consolidate(root):
         _pq.write_table(table, name)
         with open(name, "rb") as stream:
             _os.fsync(stream.fileno())
+        _os.chmod(name, 0o644)  # mkstemp makes 0600; readable outside the container
         _os.replace(name, path)
     finally:
         _Path(name).unlink(missing_ok=True)

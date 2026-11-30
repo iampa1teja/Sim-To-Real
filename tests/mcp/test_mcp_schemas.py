@@ -15,6 +15,8 @@ EXPECTED_TOOLS = {
     "place_arm", "remove_arm", "create_object", "import_mesh", "list_objects", "get_object", "update_object",
     "delete_object", "place_object", "object_info", "check_object", "check_scene",
     "preview_scene", "preview_object",
+    "list_tasks", "get_task", "validate_task", "dry_run_task",
+    "start_generation", "job_status", "list_jobs", "cancel_job", "job_logs", "list_datasets", "dataset_summary",
 }
 
 

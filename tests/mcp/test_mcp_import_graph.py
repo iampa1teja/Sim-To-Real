@@ -16,8 +16,13 @@ FORBIDDEN_MODULES = (
     "sim.teleop", "sim.recording", "core.scripts.real_rollout", "core.calibration.calibrate_arm",
     "core.calibration.check_calibration", "core.policy_client",
 )
-FORBIDDEN_EXTERNAL = ("serial", "lerobot.robots", "lerobot.motors", "feetech", "dynamixel", "scservo",
-                      "scservo_sdk", "dynamixel_sdk", "isaaclab", "isaacsim", "omni", "pxr", "lerobot", "torch")
+# Statically, real-arm code is what must be unreachable: LeRobot's robot, motor, teleoperator and camera
+# packages, serial and servo SDKs, and Isaac. (lerobot.datasets is a file format, named only inside
+# container-only dataset helpers; the runtime test below still forbids loading any lerobot module.)
+FORBIDDEN_EXTERNAL = ("serial", "lerobot.robots", "lerobot.motors", "lerobot.teleoperators", "lerobot.cameras",
+                      "feetech", "dynamixel", "scservo", "scservo_sdk", "dynamixel_sdk", "isaaclab", "isaacsim",
+                      "omni", "pxr", "torch")
+RUNTIME_FORBIDDEN_EXTRA = ("lerobot",)
 
 
 def module_file(name: str) -> Path | None:
@@ -152,7 +157,7 @@ class RuntimeImportTest(unittest.TestCase):
             "import s2r_mcp.server, s2r_mcp.__main__\n"
             "from s2r_mcp.registry import all_tools\n"
             "all_tools()\n"
-            f"bad = {list(FORBIDDEN_MODULES) + list(FORBIDDEN_EXTERNAL)!r} + ['sim']\n"
+            f"bad = {list(FORBIDDEN_MODULES) + list(FORBIDDEN_EXTERNAL) + list(RUNTIME_FORBIDDEN_EXTRA)!r} + ['sim']\n"
             "hit = sorted(m for m in sys.modules for b in bad if m == b or m.startswith(b + '.'))\n"
             "print('HIT', hit)\n"
             "sys.exit(1 if hit else 0)\n"

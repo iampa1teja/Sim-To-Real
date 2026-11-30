@@ -66,6 +66,7 @@ def _atomic_text(path, text):
             stream.write(text)
             stream.flush()
             _os.fsync(stream.fileno())
+        _os.chmod(name, 0o644)  # mkstemp makes 0600; datasets are read by other users (container root -> host)
         _os.replace(name, path)
     finally:
         _Path(name).unlink(missing_ok=True)

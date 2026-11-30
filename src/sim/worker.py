@@ -6,7 +6,7 @@ enabled) and then answers a ZMQ REP socket, one request at a time. Requests and 
     {"op": "ping"}                      -> {"ok": true, "result": {...}}
     {"op": "bogus"}                     -> {"ok": false, "error": {"code": "unknown_op", "message": "..."}}
 
-Ops: ping, settle_object, settle_scene, preview, object_views, shutdown. Every request builds its own env and closes it
+Ops: ping, settle_object, settle_scene, preview, object_views, dry_run, shutdown. Every request builds its own env and closes it
 again; the app stays alive. This module never touches teleop, a real robot, serial ports or LeRobot robots.
 Isaac imports happen only after AppLauncher, inside the op functions (the protocol part is importable on the host).
 """
@@ -27,7 +27,7 @@ import numpy as np
 
 DEFAULT_PORT = 5590
 POLL_MS = 200
-OP_NAMES = ("ping", "settle_object", "settle_scene", "preview", "object_views", "shutdown")
+OP_NAMES = ("ping", "settle_object", "settle_scene", "preview", "object_views", "dry_run", "shutdown")
 BAD_REQUEST = "bad_request"
 UNKNOWN_OP = "unknown_op"
 SIM_ERROR = "sim_error"
@@ -177,8 +177,16 @@ def build_ops(device: str, started: float) -> dict[str, Callable[..., Any]]:
 
         return run(object, n=n, width=width, height=height, device=device)
 
+    def dry_run(task: str, scene: str, episodes: int = 5, seed: int = 0, video: bool = True,
+                video_dir: str | None = None, tasks_dir: str | None = None,
+                scenes_root: str | None = None) -> dict[str, Any]:
+        from sim.worker_dry_run import dry_run as run
+
+        return run(task, scene, episodes=episodes, seed=seed, video=video, video_dir=video_dir, tasks_dir=tasks_dir,
+                   scenes_root=scenes_root, device=device)
+
     return {"ping": ping, "settle_object": settle_object, "settle_scene": settle_scene, "preview": preview,
-            "object_views": object_views}
+            "object_views": object_views, "dry_run": dry_run}
 
 
 def _wrap_worker_errors(ops: dict[str, Callable[..., Any]]) -> dict[str, Callable[..., Any]]:

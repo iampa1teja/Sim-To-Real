@@ -41,6 +41,6 @@ def tool(name: str, description: str, input_model: type[BaseModel], output_model
 
 def all_tools() -> list[ToolDef]:
     """All registered tools (imports the tool modules on first use), sorted by name."""
-    from s2r_mcp.tools import checks, objects, preview, scenes  # noqa: F401
+    from s2r_mcp.tools import checks, datasets, objects, preview, scenes, tasks  # noqa: F401
 
     return [_TOOLS[name] for name in sorted(_TOOLS)]
