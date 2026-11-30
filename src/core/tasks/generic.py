@@ -14,6 +14,7 @@ from core.generate.errors import ConfigError as _ConfigError
 from core.tasks.base import (
     CheckContext as _CheckContext, StepState as _StepState, Task as _Task, validate_arm_ref,
 )
+from core.tasks.stage_graph import StageGraph as _StageGraph
 
 PREDICATES: dict[str, _Callable[[_StepState, _CheckContext, _Mapping], bool]] = {}
 
@@ -33,6 +34,8 @@ def resolve_ref(ref, ctx):
     if not isinstance(ref, str):
         raise TypeError("A reference must be a string or sequence")
     try:
+        if ref.startswith("@points."):
+            return tuple(ctx.points[ref.split(".", 1)[1]])
         if ref.startswith("@goal."):
             parts = ref.split(".")[1:]
             value = ctx.goal[parts[0]]
@@ -81,7 +84,16 @@ def _position(state, ctx, ref):
     return name, _np.asarray(state.objects[name].position, dtype=_np.float64)
 
 
-def _tcp(state):
+def _arm_id(arm, ctx):
+    return ctx.arm_roles[arm[1:]] if isinstance(arm, str) and arm.startswith("@") else arm
+
+
+def _tcp(state, arm=None, ctx=None):
+    """TCP position; with ``arm`` the per-arm TCP of a multi-arm state (falls back to the single TCP)."""
+    if arm is not None and state.arm_tcp:
+        pose = state.arm_tcp.get(_arm_id(arm, ctx))
+        if pose is not None:
+            return _np.asarray(pose.position, dtype=_np.float64)
     return _np.asarray((state.tcp or state.ee).position, dtype=_np.float64)
 
 
@@ -102,7 +114,7 @@ def _ee_near(state, ctx, params):
     else:
         target = _np.asarray(resolve_ref(params["point"], ctx), dtype=_np.float64)
     target = target + _np.asarray(params.get("offset_m", (0, 0, 0)))
-    delta = _tcp(state) - target
+    delta = _tcp(state, params.get("arm"), ctx) - target
     if params.get("xy_only", False):
         delta = delta[:2]
     return bool(_np.linalg.norm(delta) <= params.get("tol_m", 0.02))
@@ -232,7 +244,7 @@ def _held(state, ctx, params):
         return state.signals[f"held:{name}"]
     arm = params.get("arm")
     if arm is not None:
-        arm = ctx.arm_roles[arm[1:]] if arm.startswith("@") else arm
+        arm = _arm_id(arm, ctx)
         if f"holding@{arm}" in state.signals:
             return bool(state.signals[f"holding@{arm}"])
     else:
@@ -305,7 +317,10 @@ def _static_ref(ref, spec):
         return
     if not isinstance(ref, str):
         raise _ConfigError(f"Invalid reference: {ref}")
-    if ref.startswith("@goal."):
+    if ref.startswith("@points."):
+        if ref.split(".", 1)[1] not in spec.points:
+            raise _ConfigError(f"Unknown point: {ref}")
+    elif ref.startswith("@goal."):
         if spec.mode_object_set and not spec.roles and ref.startswith("@goal.stack_order."):
             index = ref.rsplit(".", 1)[-1]
             if index.isdecimal() and int(index) < spec.raw["start"]["count"][0]:
@@ -330,19 +345,30 @@ class GenericTask(_Task):
     def __init__(self, spec):
         super().__init__(spec)
         try:
-            stages = spec.raw.get("stages", {}).get("order")
-            if not isinstance(stages, list) or not stages or not all(isinstance(s, str) for s in stages):
-                raise _ConfigError("task.stages.order must be a non-empty list of names")
+            self._checks = {key: dict(value) for key, value in spec.raw.get("checks", {}).items()}
+            stage_table = spec.raw.get("stages", {})
+            if "stage_graph" in spec.raw:
+                if "order" in stage_table:
+                    raise _ConfigError("task.stages.order and task.stage_graph both define the stages; use one")
+                if stage_table.get("hold_until"):
+                    raise _ConfigError("task.stages.hold_until is not supported with task.stage_graph")
+                self._graph = _StageGraph.from_tables(spec.raw["stage_graph"], check_names=self._checks.keys(),
+                                                      arm_roles=spec.arm_roles)
+                stages = list(self._graph.order)
+            else:
+                stages = stage_table.get("order")
+                if not isinstance(stages, list) or not stages or not all(isinstance(s, str) for s in stages):
+                    raise _ConfigError("task.stages.order must be a non-empty list of names")
+                if len(set(stages)) != len(stages):
+                    raise _ConfigError("Duplicate stages")
+                if set(stages) - self._checks.keys():
+                    raise _ConfigError("Every stage needs a check")
+                self._graph = _StageGraph.from_chain(stages)
             self._stages = tuple(stages)
-            if len(set(stages)) != len(stages):
-                raise _ConfigError("Duplicate stages")
-            required = spec.raw["stages"].get("success_requires_stages", [])
+            required = stage_table.get("success_requires_stages", [])
             if not isinstance(required, list) or any(stage not in stages for stage in required):
                 raise _ConfigError("success_requires_stages must list known stages")
-            self._checks = {key: dict(value) for key, value in spec.raw.get("checks", {}).items()}
-            if set(stages) - self._checks.keys():
-                raise _ConfigError("Every stage needs a check")
-            latched = spec.raw["stages"].get("latch_checks", [])
+            latched = stage_table.get("latch_checks", [])
             if not isinstance(latched, list) or any(name not in self._checks or name in stages for name in latched):
                 raise _ConfigError("latch_checks must list helper checks")
             for name, table in self._checks.items():
@@ -354,8 +380,8 @@ class GenericTask(_Task):
                 if kind == "ee_near" and (("object" in table) == ("point" in table)):
                     raise _ConfigError("ee_near requires exactly one target")
                 if "arm" in table:
-                    if kind != "held":
-                        raise _ConfigError("arm is only valid on a held check")
+                    if kind not in ("held", "ee_near"):
+                        raise _ConfigError("arm is only valid on a held or ee_near check")
                     validate_arm_ref(table["arm"], spec.arm_roles, f"checks.{name}.arm")
                 if "xy_only" in table and (kind != "ee_near" or type(table["xy_only"]) is not bool):
                     raise _ConfigError("xy_only must be a boolean on an ee_near check")
@@ -422,6 +448,10 @@ class GenericTask(_Task):
     @property
     def stages(self) -> tuple[str, ...]:
         return self._stages
+
+    @property
+    def stage_graph(self) -> _StageGraph:
+        return self._graph
 
     def observe(self, state):
         raise TypeError("GenericTask requires observe_checks(state, ctx)")

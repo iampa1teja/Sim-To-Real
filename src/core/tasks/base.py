@@ -16,6 +16,7 @@ import numpy as np
 
 from core.generate.errors import ConfigError as _ConfigError
 from core.paths import repo_dir
+from core.tasks.stage_graph import StageGraph
 
 TASK_NAME = os.environ.get("S2R_TASK", "pick_place_cube")
 TASK_PACKAGE = "s2r_tasks"
@@ -60,6 +61,7 @@ class StepState:
     signals: dict[str, bool] = field(default_factory=dict)
     tcp: Pose | None = None
     joints: _Mapping[str, float] | None = None
+    arm_tcp: _Mapping[str, Pose] | None = None      # arm id -> TCP pose (scene frame); two-arm scenes
 
 
 @dataclass(frozen=True)
@@ -146,6 +148,7 @@ class TaskSpec:
     holdout: HoldoutSpec = field(default_factory=HoldoutSpec)
     instruction_templates: tuple[str, ...] = field(default_factory=tuple)
     arm_roles: dict[str, str] = field(default_factory=dict)
+    points: dict[str, tuple[float, float, float]] = field(default_factory=dict)
     mode_object_set = None
 
     def __post_init__(self):
@@ -242,6 +245,20 @@ def _parse_arm_roles(table):
         if not isinstance(arm_id, str) or not _ARM_ID.match(arm_id):
             raise _ConfigError(f"arm_roles.{role} must be an arm id string, got {arm_id!r}")
     return dict(roles)
+
+
+def _parse_points(table):
+    """``[task.points]``: name -> [x, y, z] in the scene frame, referenced as ``"@points.<name>"``."""
+    points = table.get("points", {})
+    if not isinstance(points, dict):
+        raise _ConfigError("task.points must be a table of name = [x, y, z]")
+    result = {}
+    for name, value in points.items():
+        if (not isinstance(name, str) or not name.isidentifier() or not isinstance(value, list) or len(value) != 3
+                or not all(type(v) in (int, float) and _math.isfinite(v) for v in value)):
+            raise _ConfigError(f"points.{name} must be three finite numbers [x, y, z] (metres, scene frame)")
+        result[name] = tuple(float(v) for v in value)
+    return result
 
 
 def validate_arm_ref(ref, arm_roles, where="arm"):
@@ -352,11 +369,12 @@ def _load_v2(spec):
         _failure_rules(table)
         _validate_extras(table)
         arm_roles = _parse_arm_roles(table)
+        points = _parse_points(table)
         for name, place in table.get("start", {}).get("place", {}).items():
             if isinstance(place, dict) and "arm" in place:
                 validate_arm_ref(place["arm"], arm_roles, f"start.place.{name}.arm")
         result = _replace(spec, objects=objects, object_sets=sets, palette=_Palette(palette), roles=roles,
-                          arm_roles=arm_roles,
+                          arm_roles=arm_roles, points=points,
                           holdout=HoldoutSpec(tuple(holdout.get("colors", ())), tuple(holdout.get("counts", ()))),
                           instruction_templates=templates)
         _validate_start(result)
@@ -398,9 +416,10 @@ class CheckContext:
     objects: _Mapping[str, ObjectSpec]
     active: frozenset[str]
     arm_roles: _Mapping[str, str] = field(default_factory=dict)
+    points: _Mapping[str, tuple] = field(default_factory=dict)
 
     def __post_init__(self):
-        for name in ("roles", "start", "objects", "arm_roles"):
+        for name in ("roles", "start", "objects", "arm_roles", "points"):
             object.__setattr__(self, name, _MappingProxyType(dict(getattr(self, name))))
         object.__setattr__(self, "goal", _freeze_value(self.goal))
         object.__setattr__(self, "active", frozenset(self.active))
@@ -409,7 +428,7 @@ class CheckContext:
     def from_spec(cls, spec, task_spec) -> CheckContext:
         return cls(spec.roles, {name: state.pose for name, state in spec.objects.items()}, spec.goal,
                    episode_objects(task_spec, spec), frozenset(name for name, state in spec.objects.items() if state.active),
-                   getattr(task_spec, "arm_roles", {}))
+                   getattr(task_spec, "arm_roles", {}), getattr(task_spec, "points", {}))
 
 
 def episode_objects(task_spec, spec):
@@ -437,12 +456,21 @@ class Outcome:
     success: bool
     failure_mode: str | None
     furthest_stage: str | None
+    failure_arm: str | None = None       # stage-graph tasks: arm of the earliest unsatisfied stage
+    failure_stage: str | None = None     # stage-graph tasks: the earliest unsatisfied stage (topological order)
 
 
 class StageTracker:
     def __init__(self, stages: _Sequence[str], hold_until: _Mapping[str, str] = {}, *, hold_grace_steps: int = 0,
-                 latch_checks: _Sequence[str] = ()):
+                 latch_checks: _Sequence[str] = (), graph: StageGraph | None = None):
+        if graph is None:
+            graph = StageGraph.from_chain(stages)
+        elif tuple(stages) != graph.order:
+            raise ValueError("stages must equal the stage graph's topological order")
+        self._graph = graph
         self._stages, self._hold = tuple(stages), dict(hold_until)
+        if graph.gated and self._hold:
+            raise ValueError("hold_until is not supported with [task.stage_graph]")
         if any(s not in self._stages or h not in self._stages for s, h in self._hold.items()):
             raise ValueError("hold_until must name known stages")
         if type(hold_grace_steps) is not int or hold_grace_steps < 0:
@@ -461,6 +489,11 @@ class StageTracker:
 
         for stage in self._stages:
             value = bool(checks.get(stage, False))
+            if self._graph.gated:      # a graph stage latches only after all of its prerequisites latched
+                parents = self._graph.after(stage)
+                self._ever[stage] |= value and all(self._ever[p] for p in parents)
+                self._current[stage] |= value and all(self._current[p] for p in parents)
+                continue
             self._ever[stage] |= value
             self._current[stage] |= value
         for name in self._evidence:
@@ -486,12 +519,8 @@ class StageTracker:
         return result
 
     def _prefix(self, flags):
-        index = -1
-        for i, stage in enumerate(self._stages):
-            if not flags[stage]:
-                break
-            index = i
-        return index
+        reached = self._graph.reached(flags)
+        return max((self._graph.index(stage) for stage in reached), default=-1)
 
     def rewind_from(self, stage: str) -> None:
         index = self._stages.index(stage)
@@ -510,6 +539,22 @@ class StageTracker:
     @property
     def furthest_stage(self) -> str | None:
         return self._stages[self.furthest_index] if self.furthest_index >= 0 else None
+
+    @property
+    def graph(self) -> StageGraph:
+        return self._graph
+
+    @property
+    def furthest_by_arm(self) -> dict[str | None, str | None]:
+        """Arm -> last stage (topological order) of that arm that latched with all its prerequisites."""
+        reached = self._graph.reached(self._ever)
+        return {arm: next((s for s in reversed(self._graph.stages_for(arm)) if s in reached), None)
+                for arm in self._graph.arms()}
+
+    def earliest_unsatisfied(self) -> str | None:
+        """First stage in topological order that never latched with all its prerequisites."""
+        reached = self._graph.reached(self._ever)
+        return next((stage for stage in self._stages if stage not in reached), None)
 
 
 class Task(ABC):
@@ -567,8 +612,14 @@ class Task(ABC):
 
     def make_tracker(self) -> StageTracker:
         options = self.spec.raw.get("stages", {})
-        return StageTracker(self.stages, self.hold_until, hold_grace_steps=options.get("hold_grace_steps", 0),
-                            latch_checks=options.get("latch_checks", ()))
+        graph = self.stage_graph
+        return StageTracker(graph.order, self.hold_until, hold_grace_steps=options.get("hold_grace_steps", 0),
+                            latch_checks=options.get("latch_checks", ()), graph=graph)
+
+    @property
+    def stage_graph(self) -> StageGraph:
+        """The stage DAG; a v4 task is a single-arm chain over ``stages``."""
+        return StageGraph.from_chain(self.stages)
 
     @property
     def hold_until(self) -> dict[str, str]:
@@ -601,7 +652,12 @@ class Task(ABC):
         success = self.is_success(flags)
         if self.spec.raw.get("stages", {}).get("success_requires_final", True):
             success = success and bool(final_checks.get(self.stages[-1], False))
-        return Outcome(success, self.failure_mode(flags, holding, success), tracker.furthest_stage)
+        failure_stage = failure_arm = None
+        if tracker.graph.gated and not success:
+            failure_stage = tracker.earliest_unsatisfied()
+            failure_arm = tracker.graph.arm_of(failure_stage) if failure_stage else None
+        return Outcome(success, self.failure_mode(flags, holding, success), tracker.furthest_stage,
+                       failure_arm, failure_stage)
 
     @abstractmethod
     def observe(self, state: StepState) -> dict[str, bool]:
@@ -617,12 +673,11 @@ class Task(ABC):
 
     def is_success(self, flags: dict[str, bool]) -> bool:
         required = self.spec.raw.get("stages", {}).get("success_requires_stages", ())
-        return bool(flags.get(self.stages[-1], False)) and all(flags.get(stage, False) for stage in required)
+        graph = self.stage_graph
+        finals = graph.sinks() if graph.gated else (self.stages[-1],)
+        return all(flags.get(stage, False) for stage in finals) and all(flags.get(stage, False) for stage in required)
 
     def furthest_stage(self, flags: dict[str, bool]) -> str | None:
-        reached = None
-        for stage in self.stages:
-            if not flags.get(stage, False):
-                break
-            reached = stage
-        return reached
+        graph = self.stage_graph
+        reached = graph.reached({stage: bool(flags.get(stage, False)) for stage in graph.order})
+        return next((stage for stage in reversed(graph.order) if stage in reached), None)

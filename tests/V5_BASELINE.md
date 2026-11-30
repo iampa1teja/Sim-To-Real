@@ -32,3 +32,21 @@ Without the two `--ignore` flags, collection stops with 2 errors: `tests/test_co
 | Step | Command (as above, without the --ignore flags) | Result |
 |---|---|---|
 | 1+2 | `PYTHONPATH=src uv run --group host python -m pytest tests -q -m "not sim"` | 1097 passed, 10 skipped (= 1043 + 16 task-loader tests + 38 async worker tests) |
+| 3 | same | 1218 passed, 10 skipped |
+| 4 + 5A | gate pinned to E-cores (below) | 1304 passed, 10 skipped, 0 failed |
+
+## Host hardware note (Nov 30)
+
+This host's CPU (i9-14900K, microcode 0x133) randomly crashes Python processes on its P-cores:
+segfaults inside pure-Python numpy (`np.cross`/`moveaxis`, `np.eye`), `SystemError: error return
+without exception set`, `TypeError: _wrapfunc() got multiple values for argument 'out'`. It reproduced
+on unchanged code (the step 2 commit), with numpy 2.5.5 and 2.4.6 on Python 3.13, and in the s2r-sim
+container (Python 3.12). Pinned to the E-cores it does not happen (tests/sim: 3/3 clean pinned vs 3/3
+crashes unpinned; the whole gate ran clean pinned). This matches the known Raptor Lake degradation.
+From step 4 on, the gate runs per test folder pinned to the E-cores:
+
+```bash
+for d in tests/core/* tests/policy_client tests/sim tests/mcp; do
+  PYTHONPATH=src taskset -c 16-31 .venv/bin/python -m pytest "$d" -q -m "not sim" -p no:cacheprovider
+done
+```

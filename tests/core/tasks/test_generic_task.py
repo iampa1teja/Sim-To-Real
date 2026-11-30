@@ -96,7 +96,7 @@ class GenericTaskBuildTests(unittest.TestCase):
         import dataclasses
         self.assertEqual([f.name for f in dataclasses.fields(FailureRule)], ["name", "if_", "unless"])
         self.assertEqual(FailureRule("x"), FailureRule("x", (), ()))
-        self.assertEqual([f.name for f in dataclasses.fields(Outcome)], ["success", "failure_mode", "furthest_stage"])
+        self.assertEqual([f.name for f in dataclasses.fields(Outcome)], ["success", "failure_mode", "furthest_stage", "failure_arm", "failure_stage"])
 
     def test_observe_raises_type_error(self):
         """§4.4 GenericTask.observe(state) raises TypeError (a context is required)."""

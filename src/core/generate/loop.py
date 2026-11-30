@@ -50,7 +50,12 @@ def home_q(arm, *, setup=None):
     return tuple(float(values[name]) for name in spec["joints"]["names"])
 
 
-def make_expert_factory(task, arm, *, setup=None, motion_idle_steps=0):
+def make_expert_factory(task, arm, *, setup=None, motion_idle_steps=0, scene=None):
+    """``spec -> expert``. ``scene`` (a ``SceneConfig``) with several arms gives a ``MultiArmExpert``; without it
+    (or with one arm) the one-arm expert of ``arm`` is built exactly as before."""
+    if scene is not None and len(scene.arms) > 1:
+        from core.generate.scene_run import make_multi_expert_factory
+        return make_multi_expert_factory(task, scene, motion_idle_steps=motion_idle_steps)
     arm_spec, _ = _load_arm_spec(arm)
     lower, upper = _expert_joint_limits(arm, setup=setup)
     programs = {variant: _parse_program(variant.spec.raw["expert"], task=variant, arm_spec=arm_spec,

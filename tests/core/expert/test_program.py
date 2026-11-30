@@ -32,7 +32,7 @@ from support.fx_arms import FX_ARMS, FX_OPENING_TABLE, fx_arm_table, fx_home_q, 
 from support.tasks import STUB_USDA, write_task
 
 SKILL_ORDER = ("move_joint", "set_gripper", "reach", "approach", "grasp", "lift", "transport", "place", "release",
-               "retreat", "push", "touch", "sweep", "wait")
+               "retreat", "push", "touch", "sweep", "wait", "hold", "handover")
 STAGES = ("reached", "grasped", "lifted", "placed", "success")
 
 
@@ -76,7 +76,7 @@ class SkillRegistryTests(unittest.TestCase):
     """WP3 §6.1 skill table."""
 
     def test_names_and_order(self):
-        """§6.1 exactly the 14 skills, in table order; each entry is a Skill named after its key."""
+        """§6.1 the 14 v4 skills in table order, then the two-arm skills hold and handover (V5); each entry is a Skill named after its key."""
         self.assertEqual(tuple(SKILLS), SKILL_ORDER)
         for name, skill in SKILLS.items():
             self.assertIsInstance(skill, Skill)
@@ -87,7 +87,7 @@ class SkillRegistryTests(unittest.TestCase):
         """§6.1 default budgets; wait's budget is its ``steps`` (None in the registry)."""
         expected = {"move_joint": 150, "set_gripper": 60, "reach": 200, "approach": 200, "grasp": 150, "lift": 120,
                     "transport": 250, "place": 150, "release": 60, "retreat": 120, "push": 300, "touch": 200,
-                    "sweep": 300, "wait": None}
+                    "sweep": 300, "wait": None, "hold": 250, "handover": 300}
         self.assertEqual({n: s.budget for n, s in SKILLS.items()}, expected)
 
     def test_parameters(self):
@@ -108,6 +108,10 @@ class SkillRegistryTests(unittest.TestCase):
             "touch": (("target",), {"contact_tol_m": 0.004}),
             "sweep": (("joint", "angles"), {"tol_rad": 0.01}),
             "wait": (("steps",), {}),
+            "hold": ((), {"offset_m": (0.0, 0.0, 0.0), "tol_m": 0.005, "steps": 1}),
+            "handover": (("role", "phase"), {"point": "@points.meeting", "standoff_m": 0.06, "tol_m": 0.005,
+                                              "dwell_steps": 10, "orientation": "keep", "yaw": "keep",
+                                              "tilt_deg": 0.0, "close_gap_m": 0.0}),
         }
         for name, (required, defaults) in expected.items():
             with self.subTest(skill=name):

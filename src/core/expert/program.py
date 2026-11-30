@@ -9,7 +9,7 @@ import math as _math
 from core.expert.skills import SKILLS as _SKILLS
 from core.generate.errors import ConfigError as _ConfigError
 from core.generate.specs import _variation
-from core.tasks.base import _freeze_value
+from core.tasks.base import _freeze_value, validate_arm_ref as _validate_arm_ref
 
 
 @_dataclass(frozen=True)
@@ -19,6 +19,8 @@ class ProgramStep:
     stage: str | None
     budget: int
     params: _Mapping
+    arm: str | None = None      # resolved arm id of a two-arm program; None = the scene's first (or only) arm
+    after: tuple[str, ...] = ()  # extra stages that must be satisfied before this step starts (sync)
 
     def __post_init__(self):
         object.__setattr__(self, "params", _freeze_value(self.params))
@@ -37,12 +39,17 @@ class ExpertProgram:
     align_held: bool = False
     grasp_closing_offset_m: float = 0.0
     align_held_height: bool = False
+    points: _Mapping = _MappingProxyType({})
 
     def __post_init__(self):
+        object.__setattr__(self, "points", _MappingProxyType(dict(self.points)))
         object.__setattr__(self, "steps", tuple(self.steps))
         object.__setattr__(self, "objects", _MappingProxyType(dict(self.objects)))
         object.__setattr__(self, "approach_axis", tuple(self.approach_axis))
         object.__setattr__(self, "closing_axis", tuple(self.closing_axis))
+
+
+_HANDOVER_PHASES = {"give": ("offer", "release"), "receive": ("ready", "take")}
 
 
 def _require(condition, message):
@@ -64,6 +71,7 @@ def _goal_ref(value, task):
 
 
 def _ref(value, task, *, goal=True, region=False, points=()):
+    # ``points`` doubles as the allowed literal vector lengths and enables @points.<name> references.
     if isinstance(value, (list, tuple)):
         _require(_vector(value, points), "Invalid target point")
         return
@@ -73,6 +81,9 @@ def _ref(value, task, *, goal=True, region=False, points=()):
                  and all(a <= b for a, b in zip(value["xy_min"], value["xy_max"])), "Invalid target region")
         return
     _require(isinstance(value, str), "Invalid reference")
+    if value.startswith("@points."):
+        _require(bool(points) and value[len("@points."):] in task.spec.points, f"Unknown point reference: {value}")
+        return
     if value.startswith("@goal."):
         if task.spec.mode_object_set and not task.spec.roles and value.startswith("@goal.stack_order."):
             index = value.rsplit(".", 1)[-1]
@@ -110,11 +121,21 @@ def _validated_params(params, kind, *, task, arm_spec, joint_limits, names, arm_
     params = dict(params)
     if "target" in params:
         _ref(params["target"], task, goal=kind not in ("grasp", "push"), region=kind in ("transport", "place"),
-             points=(3,) if kind in ("reach", "approach", "touch") else ())
+             points=(3,) if kind in ("reach", "approach", "touch", "hold") else ())
     if "goal" in params:
         _ref(params["goal"], task, region=True, points=(2, 3))
+    if "point" in params:
+        _ref(params["point"], task, goal=False, points=(3,))
     for key, value in params.items():
-        if key == "offset_m":
+        if key == "role":
+            _require(value in ("give", "receive"), "role must be give or receive")
+        elif key == "phase":
+            _require(value in _HANDOVER_PHASES.get(params.get("role"), ()), "Invalid handover phase for the role")
+        elif key == "tilt_deg":
+            _require(_number(value) and -90 <= value <= 90, "tilt_deg must be within +-90")
+        elif key == "standoff_m" and kind == "handover":
+            _require(_number(value) and value >= 0, "standoff_m must be nonnegative")
+        elif key == "offset_m":
             _require(_vector(value, (3,)), "offset_m must be a finite 3-vector")
         elif key in ("tol_m", "tol_rad", "contact_tol_m", "height_m", "clearance_m", "standoff_m", "z_offset_m", "depth_m", "dz_m"):
             _require(_number(value), f"Invalid {key}")
@@ -125,9 +146,11 @@ def _validated_params(params, kind, *, task, arm_spec, joint_limits, names, arm_
         elif key in ("dwell_steps", "steps"):
             _require(type(value) is int and value >= (1 if key == "steps" else 0), f"Invalid {key}")
         elif key == "orientation":
-            _require(value in ("down", "keep"), "Invalid orientation")
+            _require(value in ("down", "keep", "side"), "Invalid orientation")
         elif key == "yaw":
-            _require(value in ("object", "keep") or _number(value), "Invalid yaw")
+            _require(value in ("object", "keep") or _number(value)
+                     or (value == "radial" and "point" in params and params.get("orientation") == "side"),
+                     "Invalid yaw")
         elif key == "max_gap_m":
             _require(params["gap_m"] == "open" and _number(value) and value >= min(gaps),
                      "max_gap_m must cap an open command above the arm's closed gap")
@@ -171,7 +194,7 @@ def parse_program(table, *, task, arm_spec, joint_limits=None) -> ExpertProgram:
     try:
         _require(isinstance(table, _Mapping) and not table.keys() - {
             "steps", "max_steps", "settle_steps", "max_retries", "speed_scale", "align_held", "grasp_closing_offset_m",
-            "align_held_height",
+            "align_held_height", "guard",
         }, "Invalid expert table")
         raw_steps = table.get("steps")
         _require(isinstance(raw_steps, list) and bool(raw_steps), "Expert steps must be a non-empty list")
@@ -196,15 +219,25 @@ def parse_program(table, *, task, arm_spec, joint_limits=None) -> ExpertProgram:
             _require(isinstance(raw, _Mapping) and isinstance(raw.get("skill"), str) and raw["skill"] in _SKILLS, "Missing or unknown skill")
             skill = _SKILLS[raw["skill"]]
             optional = {"max_gap_m"} if skill.name in ("set_gripper", "release") else set()
-            step_keys = {"skill", "name", "stage", "budget"} | set(skill.required) | skill.defaults.keys() | optional
+            if skill.name == "hold":
+                optional.add("target")
+            step_keys = {"skill", "name", "stage", "budget", "arm", "after"} | set(skill.required) | skill.defaults.keys() | optional
             _require(not raw.keys() - step_keys, "Unknown skill parameter")
             _require(all(key in raw for key in skill.required), "Missing required skill parameter")
             name, stage = raw.get("name", skill.name), raw.get("stage")
             budget = raw.get("budget", 1 if skill.budget is None else skill.budget)
             _require(type(budget) is int and budget >= 1 and isinstance(name, str) and bool(name), "Invalid step budget or name")
             _require(stage is None or stage in task.stages, "Unknown stage")
-            params = {**skill.defaults, **{key: value for key, value in raw.items() if key not in ("skill", "name", "stage", "budget")}}
-            if skill.name == "grasp" and "close_gap_m" not in raw:
+            arm_ref = raw.get("arm")
+            if arm_ref is not None:
+                _validate_arm_ref(arm_ref, task.spec.arm_roles, "expert step arm")
+                arm_ref = task.spec.arm_roles[arm_ref[1:]] if arm_ref.startswith("@") else arm_ref
+            after = raw.get("after", [])
+            _require(isinstance(after, (list, tuple)) and all(item in task.stages for item in after),
+                     "Step after must list known stages")
+            params = {**skill.defaults, **{key: value for key, value in raw.items()
+                                           if key not in ("skill", "name", "stage", "budget", "arm", "after")}}
+            if skill.name in ("grasp", "handover") and "close_gap_m" not in raw:
                 # Some jaws retain a measured gap at their closed limit.
                 params["close_gap_m"] = max(min(gaps), params["close_gap_m"])
             options = {key: _options(value, integer=key in ("steps", "dwell_steps")) for key, value in params.items()}
@@ -215,9 +248,10 @@ def parse_program(table, *, task, arm_spec, joint_limits=None) -> ExpertProgram:
             if skill.budget is None and "budget" not in raw:
                 _, durations = _options(params["steps"], integer=True)
                 budget = max(durations)
-            steps.append(ProgramStep(skill.name, name, stage, budget, nominal))
+            steps.append(ProgramStep(skill.name, name, stage, budget, nominal, arm_ref, tuple(after)))
         return ExpertProgram(tuple(steps), *counts, task.spec.objects, tuple(approach), tuple(closing),
-                             float(speed_scale), align_held, float(grasp_closing_offset), align_held_height)
+                             float(speed_scale), align_held, float(grasp_closing_offset), align_held_height,
+                             dict(task.spec.points))
     except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
         if isinstance(exc, _ConfigError):
             raise

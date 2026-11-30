@@ -1,8 +1,8 @@
-# Two-arm fixture (V5 §3a): the left arm (giver) picks a cube that is placed inside its own workspace.
-# Single-chain stages only for now; the stage_graph and the handover steps come with the stage-graph step.
+# Two-arm fixture (V5 §3a): handover. The giver (left) picks a cube placed inside its own workspace and carries it to a
+# meeting point in the shared zone; the receiver (right) goes there in parallel, takes the cube, the giver lets go.
 [task]
 name = "fx2_handover"
-instruction = "Pick up the cube with the giver arm"
+instruction = "Hand the cube over from the left arm to the right arm"
 default_variant = "generate"
 
 [task.variants]
@@ -28,39 +28,119 @@ reachable = ["@target"]
 arm = "@giver"                  # sampled in the giver's [arm.workspace] (its base frame), then moved to the scene frame
 yaw_deg = [0.0, 90.0]
 
-[task.stages]
-order = ["reached", "grasped", "lifted", "success"]
+[task.points]
+meeting = [-0.15, -0.20, 0.10]  # scene frame (= left base frame), inside both arms' [arm.workspace]
 
-[task.checks.reached]
+[task.stage_graph.reach]
+arm = "@giver"
+after = []
+[task.stage_graph.grasp]
+arm = "@giver"
+after = ["reach"]
+[task.stage_graph.lift]
+arm = "@giver"
+after = ["grasp"]
+[task.stage_graph.at_meeting]
+arm = "@giver"
+after = ["lift"]
+[task.stage_graph.receiver_ready]
+arm = "@receiver"
+after = []                      # parallel with the giver's pick
+[task.stage_graph.handover]
+arm = "@receiver"
+after = ["at_meeting", "receiver_ready"]    # sync point
+[task.stage_graph.released]
+arm = "@giver"
+after = ["handover"]
+[task.stage_graph.success]
+arm = "@receiver"
+after = ["released"]
+
+[task.checks.reach]
 check = "ee_near"
 object = "@target"
+arm = "@giver"
 tol_m = 0.03
 
-[task.checks.holding]
+[task.checks.giver_holding]
 check = "held"
 object = "@target"
 arm = "@giver"
 
-[task.checks.grasped]
+[task.checks.receiver_holding]
+check = "held"
+object = "@target"
+arm = "@receiver"
+
+[task.checks.grasp]
 check = "all"
-of = ["holding"]
+of = ["giver_holding"]
 
 [task.checks.raised]
 check = "object_lifted"
 object = "@target"
 min_lift_m = 0.01
 
-[task.checks.lifted]
+[task.checks.lift]
 check = "all"
-of = ["holding", "raised"]
+of = ["giver_holding", "raised"]
+
+[task.checks.giver_at_meeting]
+check = "ee_near"
+point = "@points.meeting"
+arm = "@giver"
+tol_m = 0.04
+
+[task.checks.at_meeting]
+check = "all"
+of = ["giver_holding", "giver_at_meeting"]
+
+[task.checks.receiver_ready]
+check = "ee_near"
+point = "@points.meeting"
+arm = "@receiver"
+tol_m = 0.06
+
+[task.checks.handover]
+check = "all"
+of = ["receiver_holding"]
+
+[task.checks.released]
+check = "held"
+object = "@target"
+arm = "@giver"
+negate = true
 
 [task.checks.success]
 check = "all"
-of = ["lifted"]
+of = ["receiver_holding", "raised"]
 
 [task.failures]
-rules = [{ name = "never_reached", unless = ["reached"] }, { name = "missed_grasp", unless = ["grasped"] }, { name = "dropped" }]
+rules = [{ name = "never_reached", unless = ["reach"] }, { name = "missed_grasp", unless = ["grasp"] }, { name = "failed_handover", unless = ["handover"] }, { name = "dropped" }]
 
+# Two-arm handover program: the giver picks the cube, carries it to the meeting point and lets go once the receiver
+# holds it, then retreats; the receiver waits open beside the meeting point (sideways tool), moves in when the cube is
+# there (sync on at_meeting), closes, and holds.
 [task.expert]
-max_steps = 400
-steps = [{ skill = "move_joint", q = "home" }, { skill = "set_gripper", gap_m = "open" }, { skill = "approach", target = "@target", offset_m = [0, 0, 0.06], stage = "reached" }, { skill = "grasp", target = "@target", stage = "grasped" }, { skill = "lift", height_m = 0.08, stage = "lifted" }, { skill = "wait", steps = 5, stage = "success" }]
+max_steps = 600
+steps = [
+  { arm = "@giver", skill = "move_joint", q = "home" },
+  { arm = "@giver", skill = "set_gripper", gap_m = "open" },
+  { arm = "@giver", skill = "approach", target = "@target", offset_m = [0, 0, 0.06], stage = "reach" },
+  { arm = "@giver", skill = "grasp", target = "@target", stage = "grasp" },
+  { arm = "@giver", skill = "lift", height_m = 0.08, stage = "lift" },
+  { arm = "@giver", skill = "handover", role = "give", phase = "offer", stage = "at_meeting" },
+  { arm = "@giver", skill = "handover", role = "give", phase = "release", stage = "released" },
+  { arm = "@giver", skill = "retreat", dz_m = 0.08 },
+  { arm = "@receiver", skill = "move_joint", q = "home" },
+  { arm = "@receiver", skill = "set_gripper", gap_m = "open" },
+  { arm = "@receiver", skill = "wait", steps = 25, after = ["at_meeting"] },
+  { arm = "@receiver", skill = "handover", role = "receive", phase = "ready", standoff_m = 0.05, orientation = "side", yaw = "radial", tilt_deg = 40.0, stage = "receiver_ready" },
+  { arm = "@receiver", skill = "handover", role = "receive", phase = "take", orientation = "side", yaw = "radial", tilt_deg = 40.0, stage = "handover" },
+  { arm = "@receiver", skill = "hold", steps = 3, stage = "success" },
+]
+
+[task.expert.guard]
+min_distance_m = 0.01
+link_radius_m = 0.03
+priority = ["@giver", "@receiver"]

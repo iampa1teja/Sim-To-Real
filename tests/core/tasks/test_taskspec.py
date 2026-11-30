@@ -18,7 +18,7 @@ from support.tasks import (STUB_USDA, contract_color_task_table, contract_reach_
                               write_task)
 
 OLD_FIELDS = ["name", "task_dir", "instruction", "variants", "default_variant", "objects", "raw"]
-NEW_FIELDS = ["object_sets", "palette", "roles", "holdout", "instruction_templates", "arm_roles"]
+NEW_FIELDS = ["object_sets", "palette", "roles", "holdout", "instruction_templates", "arm_roles", "points"]
 VARIANTS = {"teleop": "env_cfg:apply_teleop", "generate": "env_cfg:apply_generate"}
 BOX_FILES = {"usd/Small-Box-Physics.usda": STUB_USDA}
 
@@ -75,7 +75,7 @@ class TaskSpecFieldTests(unittest.TestCase):
     def test_step_state_fields(self):
         """§4.2 StepState gains tcp (Pose | None = None) and joints (Mapping | None = None) after signals."""
         self.assertEqual([f.name for f in dataclasses.fields(StepState)],
-                         ["objects", "ee", "gripper", "signals", "tcp", "joints"])
+                         ["objects", "ee", "gripper", "signals", "tcp", "joints", "arm_tcp"])
         ee = Pose((0.1, 0.0, 0.2))
         old = StepState({}, ee, 0.01)
         self.assertEqual(old.signals, {})

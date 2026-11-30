@@ -30,7 +30,7 @@ def _yaw(pose):
 
 class ScriptedExpert:
     def __init__(self, program, chain, gripper, *, lower, upper, limits, fps, stages, weights=None,
-                 motion_idle_steps=0):
+                 motion_idle_steps=0, gates=None):
         self._base_program = self._program = program
         self._chain, self._grip, self._limits = chain, gripper, limits
         self._lower, self._upper = _np.array(lower, dtype=float, copy=True), _np.array(upper, dtype=float, copy=True)
@@ -52,6 +52,9 @@ class ScriptedExpert:
         self._local_basis = _np.column_stack((self._closing, _np.cross(self._approach, self._closing), self._approach))
         self._ready, self._done = False, False
         self._index = 0
+        # stage -> stages (of other arms) that must be satisfied before a step of that stage may start (sync)
+        self.latched = None     # stage flags used for the sync gates instead of the observation's checks
+        self._gates = {stage: tuple(parents) for stage, parents in (gates or {}).items() if parents}
         self.reentries: list[tuple[int, str]] = []
 
     @property
@@ -140,6 +143,8 @@ class ScriptedExpert:
             return value
         if value in self._ref_override:
             return self._ref_override[value]
+        if value.startswith("@points."):
+            return tuple(self._program.points[value[len("@points."):]])
         if value.startswith("@goal."):
             result = self._spec.goal
             for part in value.split(".")[1:]:
@@ -216,6 +221,10 @@ class ScriptedExpert:
                        "carrot": start.copy(), "sub": "up" if step.skill == "grasp" else "gap" if step.skill == "release" else "above",
                        "sub_count": 0, "last_gap": obs.gripper_gap_m, "blocked": 0, "sweep": 0}
         self._emitted = 0
+        if step.skill == "handover":
+            self._state["sub"] = {("give", "offer"): "move", ("give", "release"): "wait",
+                                  ("receive", "ready"): "move", ("receive", "take"): "in"}[
+                (step.params["role"], step.params["phase"])]
         self._mark_motion(obs)
         if self._program.align_held and step.skill in ("transport", "place"):
             held = obs.objects.get(self._held)
@@ -287,6 +296,18 @@ class ScriptedExpert:
                 goal[:axis_count] -= state["held_offset"][:axis_count]
         elif kind == "touch":
             goal, _ = self._destination(params["target"])
+        elif kind == "hold":
+            if "target" not in params:
+                return state["start"].copy()
+            target = self._resolve(params["target"])
+            goal = (self._centre(target) if isinstance(target, str) else _np.array(target, dtype=float)) + params["offset_m"]
+        elif kind == "handover":
+            point = _np.array(self._resolve(params["point"]), dtype=float)
+            if (params["role"], params["phase"]) == ("give", "release"):
+                return state["start"].copy()
+            if (params["role"], params["phase"]) == ("receive", "ready"):
+                return point - params["standoff_m"] * (self._orientation() @ self._approach)
+            return point
         elif kind == "push":
             name = self._resolve(params["target"])
             point, direction = self._centre(name), state["direction"]
@@ -305,8 +326,22 @@ class ScriptedExpert:
 
     def _orientation(self):
         step, state = self._program.steps[self._index], self._state
-        if step.skill in ("lift", "transport", "place", "retreat") or step.params.get("orientation") == "keep":
+        if step.skill in ("lift", "transport", "place", "retreat", "hold") or step.params.get("orientation") == "keep":
             return state["rotation"]
+        if step.params.get("orientation") == "side":
+            # Tool axis along azimuth ``yaw``, ``tilt_deg`` below horizontal; the closing axis is horizontal and perpendicular.
+            yaw = step.params.get("yaw")
+            if yaw == "radial":
+                # Along the line from this arm's base to the point: a 5-axis arm reaches a horizontal tool only there.
+                base = self._chain.base_transform[:3, 3]
+                point = _np.array(self._resolve(step.params["point"]), dtype=float)
+                angle = _math.atan2(point[1] - base[1], point[0] - base[0])
+            else:
+                angle = float(yaw) if isinstance(yaw, (int, float)) else state["yaw"]
+            tilt = _math.radians(step.params.get("tilt_deg", 0.0))
+            a = _np.array([_math.cos(angle)*_math.cos(tilt), _math.sin(angle)*_math.cos(tilt), -_math.sin(tilt)])
+            c = _np.array([-_math.sin(angle), _math.cos(angle), 0.0])
+            return _np.column_stack((c, _np.cross(a, c), a)) @ self._local_basis.T
         yaw = step.params.get("yaw", "object" if step.skill in ("grasp", "touch") else "keep")
         target = self._resolve(step.params["target"]) if "target" in step.params else None
         if yaw == "object" and isinstance(target, str):
@@ -382,6 +417,13 @@ class ScriptedExpert:
             return True
         if kind == "wait":
             return self._emitted >= p["steps"]
+        if kind == "hold":
+            if self._emitted < p["steps"]:
+                return False
+            return ("target" not in p or float(_np.linalg.norm(_np.asarray(obs.tcp.position) - self._goal())) <= p["tol_m"]
+                    or self._motion_idle(obs))
+        if kind == "handover":
+            return self._handover_done(obs)
         if kind == "move_joint":
             return (all(abs(obs.q[i] - q) <= p["tol_rad"] for i, q in self._joint_targets().items())
                     or self._motion_idle(obs))
@@ -425,6 +467,43 @@ class ScriptedExpert:
         tolerance = p.get("tol_m", p.get("contact_tol_m", 0.003 if kind == "place" else 0.005))
         return (float(_np.linalg.norm(_np.asarray(obs.tcp.position) - self._goal())) <= tolerance
                 or self._motion_idle(obs))
+
+    def _handover_done(self, obs):
+        p, state = self._program.steps[self._index].params, self._state
+        phase, sub = p["phase"], state["sub"]
+        near = (float(_np.linalg.norm(_np.asarray(obs.tcp.position) - self._goal())) <= p["tol_m"]
+                or self._motion_idle(obs))
+        if phase == "offer":
+            return near
+        if phase == "ready":
+            return near and self._gap_done(obs, self._grip.gap_from_angle(self._grip.open_rad), 0.002)
+        if sub == "wait":
+            if not obs.signals.get("partner_holding", False):
+                return False
+            self._subphase("gap", obs)
+            return False
+        if sub == "in":
+            if not near:
+                return False
+            self._subphase("close", obs)
+            return False
+        if sub in ("gap", "close"):
+            target = (self._grip.gap_from_angle(self._grip.open_rad) if sub == "gap"
+                      else max(self._grip.gap_from_angle(self._grip.closed_rad), p["close_gap_m"]))
+            if not self._gap_done(obs, target, 0.002):
+                return False
+            self._subphase("dwell", obs)
+            return p["dwell_steps"] <= 0
+        return state["sub_count"] >= p["dwell_steps"]
+
+    def _handover_gripper(self):
+        """Commanded jaw angle of the current handover step, or None to leave the jaw as it is."""
+        p, sub = self._program.steps[self._index].params, self._state["sub"]
+        if p["phase"] == "ready" or sub == "gap" or (p["phase"] == "release" and sub == "dwell"):
+            return self._grip.open_rad
+        if sub in ("close", "dwell") and p["phase"] == "take":
+            return self._grip.angle_from_gap(max(self._grip.gap_from_angle(self._grip.closed_rad), p["close_gap_m"]))
+        return None
 
     def _ik(self, point, rotation):
         q, weights = self._q.copy(), self._weights
@@ -474,12 +553,22 @@ class ScriptedExpert:
             desired[index] = angles[state["sweep"]]
         elif kind == "set_gripper" or (kind in ("grasp", "release") and state["sub"] in ("close", "gap", "dwell")):
             desired[self._grip.index] = self._grip.angle_from_gap(self._close_gap())
+        elif kind == "handover" and state["sub"] in ("wait", "gap", "close", "dwell"):
+            angle = self._handover_gripper()
+            if angle is not None:
+                desired[self._grip.index] = angle
+        elif kind == "hold" and "target" not in step.params:
+            pass
         elif kind != "wait":
             speed = self._limits.max_ee_speed_m_s * self._speed_scale
             state["carrot"] = _cartesian_waypoint(state["carrot"], self._goal(), speed / self._fps)
             desired = self._ik(state["carrot"], self._orientation())
             if kind == "grasp" and not self._blind and self.reentries:
                 desired[self._grip.index] = self._regrasp_rad
+            if kind == "handover":
+                angle = self._handover_gripper()
+                if angle is not None:
+                    desired[self._grip.index] = angle
         return desired
 
     def _reenter(self, obs, progress, stage=None):
@@ -499,6 +588,20 @@ class ScriptedExpert:
         self._state = None
         self.reentries.append((obs.frame, resumed))
         return resumed
+
+    def _gated(self, progress):
+        """True while the step about to start waits for stages of another arm (sync point)."""
+        step = self._program.steps[self._index]
+        source = progress.satisfied if self.latched is None else self.latched
+        return any(not source.get(parent, False) for parent in (*self._gates.get(step.stage, ()), *step.after))
+
+    def withhold(self, q):
+        """The caller did not send the last action: restart from ``q`` and give the frame back to the step."""
+        self._q = _np.clip(_np.array(q, dtype=float), self._lower, self._upper)
+        if self._state is not None and self._emitted > 0:
+            self._emitted -= 1
+            self._state["sub_count"] = max(0, self._state["sub_count"] - 1)
+            self._state["carrot"] = _np.array(self._chain.fk(self._q)[:3, 3], dtype=float)
 
     def _action(self, injected=False, resumed=None):
         return _ExpertAction(self._q.copy(), self.phase, self._done, bool(injected), resumed is not None, resumed)
@@ -540,6 +643,8 @@ class ScriptedExpert:
         resumed = self._reenter(obs, progress, resume_stage) if detect and (
             progress.regressed_stage is not None or support_shifted) else None
         if self._state is None:
+            if self._gated(progress):
+                return self._action(False, resumed)
             self._enter(obs)
         if resumed is None and self._emitted > 0 and self._terminated(obs, progress):
             step = self._program.steps[self._index]
@@ -549,7 +654,8 @@ class ScriptedExpert:
                 surface, _ = self._destination(step.params["target"])
                 surface[2] += self._dims(self._held)[2] / 2
                 self._planned_support = _replace(self._poses[self._held], position=tuple(surface))
-            elif step.skill == "release":
+            elif step.skill == "release" or (step.skill == "handover" and step.params["role"] == "give"
+                                             and step.params["phase"] == "release"):
                 if self._held and self._planned_support is not None:
                     self._poses[self._held] = self._planned_support
                     self._planned_support = None
@@ -575,6 +681,9 @@ class ScriptedExpert:
                     self._done = True
                     return self._action(self._wrong)
                 self._index += 1
+            self._state = None
+            if self._gated(progress):
+                return self._action(False, resumed)
             self._enter(obs)
         injected = self._wrong or self._affected
         desired = self._desired(obs)

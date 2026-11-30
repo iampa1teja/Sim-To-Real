@@ -73,7 +73,7 @@ class ArmRoleParsingTests(WithTasksDir):
         self.assertEqual(load_task_spec("fx2_handover").raw["start"]["place"]["cube"]["arm"], "right")
 
     def test_held_arm_must_resolve(self):
-        self.write(task_toml().replace('arm = "@giver"\n\n[task.checks.grasped]', 'arm = "@ghost"\n\n[task.checks.grasped]'))
+        self.write(task_toml().replace('arm = "@giver"\n\n[task.checks.receiver_holding]', 'arm = "@ghost"\n\n[task.checks.receiver_holding]'))
         with self.assertRaises(ConfigError):
             load_task("fx2_handover")
 
