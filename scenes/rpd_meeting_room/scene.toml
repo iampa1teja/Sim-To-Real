@@ -8,6 +8,7 @@
 name = "rpd_meeting_room"
 description = "Measured table, calibrated RealSense room camera and wrist camera, fitted lighting and textures."
 kind = "scanned_room"
+protected = true                              # measured twin: MCP and writer tools refuse to edit or delete it
 room_usd = "usd/digital_twin.usdz"            # scanned room
 room_usd_runtime = "usd/digital_twin_room.usda"  # wrapper the env actually spawns (references the usdz)
 env_cfg = "sim.envs.scene_env_cfg:SceneEnvCfg"  # scene env cfg class (sim.envs registers S2R-<scene>)

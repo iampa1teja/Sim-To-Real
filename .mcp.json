@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "s2r": {
+      "command": "uv",
+      "args": ["run", "--group", "mcp", "python", "-m", "s2r_mcp"],
+      "env": {"PYTHONPATH": "src"}
+    }
+  }
+}

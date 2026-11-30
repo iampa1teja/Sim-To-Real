@@ -28,9 +28,23 @@ host = [
     "mapbox-earcut",
 ]
 
+# MCP server (host only, no Isaac): uv run --group mcp python -m s2r_mcp
+mcp = [
+    "mcp>=1.9,<2",
+    "pydantic>=2",
+    "numpy",
+    "scipy",
+    "pyyaml",
+    "trimesh",
+    "shapely",
+    "mapbox-earcut",
+    "pyzmq",
+    "msgpack",
+]
+
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["cli*", "core*", "sim*"]
+include = ["cli*", "core*", "sim*", "s2r_mcp*"]
 
 [project.scripts]
 # Platform front door (also ./s2r)
@@ -53,6 +67,7 @@ calibration_replay = "sim.generate.calibration_replay:main"
 scripted_generate = "sim.generate.scripted_generate:main"
 plan_generation = "core.scripts.plan_generation:main"
 extract_kinematics = "sim.generate.extract_kinematics:main"
+sim_worker = "sim.worker:main"
 audit_dataset = "core.scripts.audit_dataset:main"
 merge_shards = "core.scripts.merge_shards:main"
 split_dataset = "core.scripts.split_dataset:main"
@@ -64,6 +79,9 @@ calibration_report = "core.calibration.calibration_report:main"
 check_calibration = "core.calibration.check_calibration:main"
 calibration_stats = "core.calibration.calibration_stats:main"
 calibrate_arm = "core.calibration.calibrate_arm:main"
+
+# MCP server (host)
+s2r-mcp = "s2r_mcp.__main__:main"
 
 # Policies
 new_policy = "core.scripts.new_policy:main"
