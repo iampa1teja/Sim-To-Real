@@ -34,6 +34,9 @@ Without the two `--ignore` flags, collection stops with 2 errors: `tests/test_co
 | 1+2 | `PYTHONPATH=src uv run --group host python -m pytest tests -q -m "not sim"` | 1097 passed, 10 skipped (= 1043 + 16 task-loader tests + 38 async worker tests) |
 | 3 | same | 1218 passed, 10 skipped |
 | 4 + 5A | gate pinned to E-cores (below) | 1304 passed, 10 skipped, 0 failed |
+| 6 | same | 1427 passed (without tests/mcp), 10 skipped, 0 failed |
+| 8 | same | 1578 passed, 10 skipped, 0 failed |
+| 9 | same, plus tests/policies and tests/test_readme_commands.py | 1610 passed, 10 skipped, 0 failed |
 
 ## Host hardware note (Nov 30)
 

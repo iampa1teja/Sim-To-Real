@@ -30,6 +30,7 @@ python -m s2r_mcp`, `PYTHONPATH=src`).
 | `delete_scene` | Delete a scene (`_*` templates and `rpd_meeting_room` are refused) |
 | `create_object` | primitive, group, revolve or extrude object (writes `object.toml` and the USD) |
 | `import_mesh` | Mesh (obj, stl, ply, glb) from an allowed import folder with scale, units, collision shape |
+| `cad_object` | A build123d or CadQuery script run in a sandboxed child process becomes a mesh object (collision shape, material), then the static object checks run (see CAD scripts) |
 | `list_objects`, `get_object`, `object_info` | Library listing, definition, measured bbox/volume/mass/COM |
 | `update_object`, `delete_object` | Edit (re-validated) or delete an object |
 | `place_object` | Add an object to a scene's `[[scene.objects]]` |
@@ -47,6 +48,39 @@ python -m s2r_mcp`, `PYTHONPATH=src`).
 Scene edits go through `core.scenes.writer.write_scene`: the new `scene.toml` is validated with `load_scene` on a
 temp copy and only then replaces the file, so an invalid edit never lands. A scene created with `create_scene`
 has no arms until `place_arm` is called.
+
+## Resources (read-only)
+
+Besides tools, the server lists read-only MCP resources. Nothing behind them writes a file, starts a job or runs an
+audit or settle; each read is one line in the call log (tool name `resource`, input `{"uri": ...}`).
+
+| URI | Content |
+|---|---|
+| `s2r://scenes`, `s2r://scenes/{name}` | scene list; one scene as JSON `{name, scene_toml, summary}` |
+| `s2r://objects`, `s2r://objects/{id}` | library list; one object as JSON `{id, object_toml, info}` |
+| `s2r://tasks`, `s2r://tasks/{name}` | task list; the `task.toml` text (`application/toml`) |
+| `s2r://datasets`, `s2r://datasets/{name}` | dataset list (each row has its `uri`); one dataset summary with the stored audit status only. `{name}` is the path under the datasets folder with `/` written `%2F` |
+
+## CAD scripts
+
+`cad_object(object_id, script, library="build123d"|"cadquery", units="mm", collision, max_parts, material,
+density_kg_m3, mass_kg, color, origin, description, scale, timeout_s=30, memory_mb=4096)`. The script imports only
+`build123d`, `cadquery` or `math`, builds a part and calls the provided `export(shape)` once. The mesh is imported
+through `core.objects.library.import_mesh_object`, then `check_object` runs; the result holds the object, `checks_ok`,
+the checks and the sandbox facts. The libraries are optional: `uv sync --group cad` (build123d). Without them the
+tool returns `validation_failed` with message `cad_unavailable: ...` and `details.reason == "unavailable"`. Other
+failures use `details.reason`: `rejected` (AST check), `timeout`, `memory`, `script_error` (with the script line),
+and `crashed` (`internal_error`).
+
+Sandbox (`src/s2r_mcp/cad/`): the server process never imports a CAD library. The script runs in `python -I
+cad/child.py` (no shell, new session killed as a whole on timeout, fresh temp directory as cwd, environment of
+HOME/TMPDIR only), under `unshare --net` when available (no network), with rlimits for address space, CPU time, file
+size and open files. The script is checked by AST before launch and again in the child (imports other than
+build123d/cadquery/math, `open`, `eval`, `exec`, `compile`, `__import__`, `getattr`, dunder names and attributes,
+file import/export functions are rejected). At runtime the script gets restricted builtins and an `__import__` that
+admits only those three modules. The only output is the fixed export path, read back by the server. This is defence
+in depth against careless scripts, not a boundary against a determined attacker: do not expose the server to
+untrusted clients.
 
 ## Sim worker (settle and preview)
 

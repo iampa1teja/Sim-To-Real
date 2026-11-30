@@ -20,7 +20,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from mcp.types import Tool as MCPTool
 from pydantic import ValidationError
 
-from s2r_mcp import call_log
+from s2r_mcp import call_log, resources
 from s2r_mcp.errors import InternalError, NotFound, SchemaError, ToolError, ValidationFailed, from_validation_error
 from s2r_mcp.registry import ToolDef, all_tools
 
@@ -80,6 +80,21 @@ class S2RServer(FastMCP):
     def __init__(self, tools: list[ToolDef] | None = None, **settings: Any) -> None:
         super().__init__("s2r", instructions=INSTRUCTIONS, **settings)
         self._s2r_tools: dict[str, ToolDef] = {t.name: t for t in (tools if tools is not None else all_tools())}
+        resources.register(self)
+
+    async def read_resource(self, uri: Any):  # type: ignore[override]
+        """Read a resource (read-only) and write one call-log line for it (tool name ``resource``)."""
+        start = time.perf_counter()
+        try:
+            contents = await super().read_resource(uri)
+        except Exception as exc:
+            call_log.log_call("resource", {"uri": str(uri)}, ok=False,
+                              error={"code": "resource_error", "message": str(exc)},
+                              duration_ms=(time.perf_counter() - start) * 1000.0)
+            raise
+        call_log.log_call("resource", {"uri": str(uri)}, ok=True, result={"parts": len(list(contents))},
+                          duration_ms=(time.perf_counter() - start) * 1000.0)
+        return contents
 
     async def list_tools(self) -> list[MCPTool]:
         return [MCPTool(name=t.name, description=t.description,

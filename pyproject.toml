@@ -28,6 +28,11 @@ host = [
     "mapbox-earcut",
 ]
 
+# Optional CAD scripts for the MCP tool cad_object (run in a sandboxed child): uv sync --group cad
+cad = [
+    "build123d",
+]
+
 # MCP server (host only, no Isaac): uv run --group mcp python -m s2r_mcp
 mcp = [
     "mcp>=1.9,<2",

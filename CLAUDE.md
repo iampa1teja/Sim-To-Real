@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`s2r` is an SO-101 sim-to-real platform. It uses Isaac Lab 3.0 (Newton / MJWarp) for simulation, LeRobot v0.6.1 for teleop and datasets, and plug-in policy servers (GR00T N1.7, MolmoAct2). The current work (v4) is **scripted dataset generation** for 17 tasks: 13 `prim_*` primitives plus `pick_place_cube`, `pick_place_color_cube`, `stack_two_cubes`/`stack_cubes` and `stack_bowls`. The pre-restructure code lives on branch `v1`.
+`s2r` is an SO-101 sim-to-real platform. It uses Isaac Lab 3.0 (Newton / MJWarp) for simulation, LeRobot v0.6.1 for teleop and datasets, and plug-in policy servers (GR00T N1.7, MolmoAct2). The current work (v5, branch `v5`, spec `V5_PROMPT.md`) adds a **two-arm model**, an **object library** and an **MCP server** (`src/s2r_mcp/`) on top of v4's scripted dataset generation for 18 tasks (the `prim_*` primitives, pick/place, stacking). README.md has the layout, naming and commands. The pre-restructure code lives on branch `v1`.
 
 ## Two runtimes
 
@@ -16,8 +16,8 @@ Code must stay valid on Python 3.11, so don't use 3.12+ syntax or stdlib APIs. T
 ## Commands
 
 ```bash
-uv sync --group host                                                   # host deps (numpy, scipy, torch, pyarrow, pytest, ...)
-uv run --group host pytest tests/core tests/sim tests/policy_client -q # full CPU suite, ~1050 tests, ~3.5 min
+uv sync --group host --group mcp                                       # host deps (numpy, scipy, torch, pyarrow, pytest, ...); mcp group = MCP server
+uv run --group host --group mcp pytest tests -q         # CPU suite (pin to E-cores, see Specs)
 uv run --group host pytest tests/core/tasks/test_predicates.py -q -k SomeTestName   # single file / test
 ```
 
@@ -92,7 +92,12 @@ CLI (`./s2r` = `PYTHONPATH=src python3 -m cli`):
 
 ## Specs and conventions
 
-- The spec for the current work is `V5_PROMPT.md`.
+- The spec for the current work is `V5_PROMPT.md` (§3a has the binding two-arm design notes).
+- **Schema pointers:** scenes `src/core/scenes/README.md`, objects `objects/README.md`, tasks (arm roles, stage graph, points) `src/core/tasks/README.md`, expert and guard `src/core/expert/README.md`, MCP tools `src/s2r_mcp/README.md`, future backend `backend/README.md`.
+- **Two-arm naming:** one arm is `main` with no prefix; N arms prefix every per-arm name with `<id>_`. The scene frame is the first arm's base frame. Never hard-code `left`/`right`; read ids from the scene.
+- **MCP and sim worker:** `s2r_mcp` never imports Isaac, pxr, lerobot or torch. It reaches the simulator only through `sim/worker.py` (ZMQ, `S2R_SIM_WORKER`) in the container. Its tests live in `tests/mcp/`.
+- **Test pinning:** this machine's P-cores are faulty and crash long runs, so pin to the E-cores: `PYTHONPATH=src taskset -c 16-31 .venv/bin/python -m pytest <paths> -q -p no:cacheprovider`. Hardware notes and counts: `tests/V5_BASELINE.md`.
+- **Gates per folder:** `src/core/expert`, `src/core/generate`: `tests/core/test_no_duplicates.py`, `tests/core/test_generation_*.py` and the no-literals test. `src/core/scenes`, `tasks/`, `scenes/`: `tests/core/scenes`, `tests/core/tasks`. `objects/`: `tests/core/objects`. `src/s2r_mcp`: `tests/mcp`. `src/cli`: `tests/sim/test_generate_cli.py`. `README.md`: `tests/test_readme_commands.py` (every command in it must run `--help`; keep it true when commands change).
 - **Units, frames and quaternions** (contracts §1):
   - Lengths are in metres and angles in radians. TOML keys carry `_m`, `_deg` or `_steps`.
   - Poses are in the robot base-link frame.
