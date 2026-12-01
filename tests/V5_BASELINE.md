@@ -89,3 +89,20 @@ Full M-6/M-7 sequence with the sim worker running throughout, in the compose `s2
 limit), `tests/sim/check_mcp_jobs.py` rc 0, no OOM kill: dry-run job succeeded (2/2 handovers, 2 videos);
 generation job queued -> running -> succeeded, 3 episodes (1/1/1), 12 joints, 3 cameras, audit passed; cancel
 0.85 s, nothing left in the container. M-1 live check committed as `tests/mcp/check_mcp_live.py` (10/10 PASS).
+
+## Marked sim tests per build step (V5_PROMPT.md §6, steps 4–8)
+
+`pytest tests/sim -m sim` at each step commit, checked out in a separate worktree inside the mounted repo and run
+in the compose `s2r-sim` container (Dec 1):
+
+| Step | Commit | Result |
+|---|---|---|
+| 4 | fb7ecc7 | 2 passed (test_two_arm_table_env, test_one_arm_scene_keeps_v4_names) |
+| 5 | 53af148 | 2 passed (same) |
+| 6 | d821f7e | 3 passed (+ test_worker_end_to_end) |
+| 7 | a4d3d13 | 3 passed (same) |
+| 8 | 8349dbf | 3 passed (same) |
+| final | 8942800 | 3 passed (run on Dec 1 with the final checks above) |
+
+At the time each step landed, the step's container checks were also run: step 4 check_two_arm_env, step 6
+check_two_arm_generate, step 7 check_sim_worker, step 8 check_mcp_jobs (results in the step commit messages).
