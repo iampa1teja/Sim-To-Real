@@ -91,7 +91,7 @@ limit), `tests/sim/check_mcp_jobs.py` rc 0, no OOM kill: dry-run job succeeded (
 generation job queued -> running -> succeeded, 3 episodes (1/1/1), 12 joints, 3 cameras, audit passed; cancel
 0.85 s, nothing left in the container. M-1 live check committed as `tests/mcp/check_mcp_live.py` (10/10 PASS).
 
-## Marked sim tests per build step (V5_PROMPT.md §6, steps 4–8)
+## Marked sim tests per build step (V5_PROMPT.md §6 requires steps 4–8; steps 9–12 added)
 
 `pytest tests/sim -m sim` at each step commit, checked out in a separate worktree inside the mounted repo and run
 in the compose `s2r-sim` container (Dec 1):
@@ -103,7 +103,14 @@ in the compose `s2r-sim` container (Dec 1):
 | 6 | d821f7e | 3 passed (+ test_worker_end_to_end) |
 | 7 | a4d3d13 | 3 passed (same) |
 | 8 | 8349dbf | 3 passed (same) |
+| 9 (part) | 48e66f4 | 3 passed |
+| 9 | 339881a | 3 passed |
+| 10 | 0ad932e | **2 passed, 1 failed**: test_two_arm_table_env (the check still looked up the fixture object as `cube`; step 10 renamed it `bar`) |
+| 11 | e79e9e3 | **2 passed, 1 failed**: same stale lookup |
+| 12 | 2aa10bf | 3 passed (step 12 fixed the check: object looked up from the task, R-7 uses the fx2_hold_cube fixture) |
 | final | 8942800 | 3 passed (run on Dec 1 with the final checks above) |
+
+Steps 10 and 11 shipped with a stale sim check (caught on Dec 1, fixed in step 12); no product code was wrong.
 
 At the time each step landed, the step's container checks were also run: step 4 check_two_arm_env, step 6
 check_two_arm_generate, step 7 check_sim_worker, step 8 check_mcp_jobs (results in the step commit messages).
