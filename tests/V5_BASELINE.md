@@ -84,3 +84,8 @@ Positive control for the contact sensor (`tests/sim/check_arm_contact_sensor.py`
 The container used here (s2r-stack-modes-worker-5) has a 12 GB memory limit: with the sim worker running
 beside a generation the cgroup OOM-killed the generation once (memory.events oom_kill 1, exit 137). The
 compose.yaml container has no limit; the job error now names this cause.
+
+Full M-6/M-7 sequence with the sim worker running throughout, in the compose `s2r-sim` container (no memory
+limit), `tests/sim/check_mcp_jobs.py` rc 0, no OOM kill: dry-run job succeeded (2/2 handovers, 2 videos);
+generation job queued -> running -> succeeded, 3 episodes (1/1/1), 12 joints, 3 cameras, audit passed; cancel
+0.85 s, nothing left in the container. M-1 live check committed as `tests/mcp/check_mcp_live.py` (10/10 PASS).
