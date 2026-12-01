@@ -170,6 +170,15 @@ class ScriptedExpert:
             result[2] += self._dims(name)[2]/2
         return result
 
+    def _object_offset(self, name, params):
+        """``params["object_offset_m"]`` rotated from the object's frame (yaw) into the scene frame."""
+        offset = _np.asarray(params.get("object_offset_m", (0.0, 0.0, 0.0)), dtype=float)
+        if not isinstance(name, str) or not offset.any():
+            return _np.zeros(3)
+        yaw = _yaw(self._poses[name])
+        c, s = _math.cos(yaw), _math.sin(yaw)
+        return _np.array([c*offset[0] - s*offset[1], s*offset[0] + c*offset[1], offset[2]])
+
     def _support(self):
         if self._held is not None and self._held in self._reset_poses:
             z = self._reset_poses[self._held].position[2]
@@ -235,7 +244,7 @@ class ScriptedExpert:
                     self._state["held_offset"] = offset
         if step.skill == "grasp":
             name = self._resolve(step.params["target"])
-            point = self._centre(name) + [0, 0, step.params["z_offset_m"]]
+            point = self._centre(name) + [0, 0, step.params["z_offset_m"]] + self._object_offset(name, step.params)
             if self._affected and self._pert.type in ("grasp_offset", "target_offset"):
                 point += self._offset()
             self._state["up_z"] = max(start[2], point[2] + self._dims(name)[2])
@@ -272,10 +281,10 @@ class ScriptedExpert:
         if kind in ("reach", "approach"):
             target = self._resolve(params["target"])
             point = _np.array(self._poses[target].position if isinstance(target, str) else target, dtype=float)
-            goal = point + params["offset_m"]
+            goal = point + params["offset_m"] + self._object_offset(target, params)
         elif kind == "grasp":
             name = self._resolve(params["target"])
-            point = self._centre(name) + [0, 0, params["z_offset_m"]]
+            point = self._centre(name) + [0, 0, params["z_offset_m"]] + self._object_offset(name, params)
             if self._affected and self._pert.type in ("grasp_offset", "target_offset"):
                 point += self._offset()
             if state["sub"] == "up":
@@ -300,7 +309,8 @@ class ScriptedExpert:
             if "target" not in params:
                 return state["start"].copy()
             target = self._resolve(params["target"])
-            goal = (self._centre(target) if isinstance(target, str) else _np.array(target, dtype=float)) + params["offset_m"]
+            goal = ((self._centre(target) if isinstance(target, str) else _np.array(target, dtype=float))
+                    + params["offset_m"] + self._object_offset(target, params))
         elif kind == "handover":
             point = _np.array(self._resolve(params["point"]), dtype=float)
             if (params["role"], params["phase"]) == ("give", "release"):
@@ -488,7 +498,8 @@ class ScriptedExpert:
             self._subphase("close", obs)
             return False
         if sub in ("gap", "close"):
-            target = (self._grip.gap_from_angle(self._grip.open_rad) if sub == "gap"
+            target = ((self._grip.gap_from_angle(self._release_angle(p)) if phase == "release"
+                       else self._grip.gap_from_angle(self._grip.open_rad)) if sub == "gap"
                       else max(self._grip.gap_from_angle(self._grip.closed_rad), p["close_gap_m"]))
             if not self._gap_done(obs, target, 0.002):
                 return False
@@ -496,10 +507,19 @@ class ScriptedExpert:
             return p["dwell_steps"] <= 0
         return state["sub_count"] >= p["dwell_steps"]
 
+    def _release_angle(self, p):
+        """Jaw angle the giver opens to: fully, or to ``release_gap_m`` (a small opening frees the cube and keeps the
+        moving jaw out of the receiver's way)."""
+        if p["release_gap_m"] == "open":
+            return self._grip.open_rad
+        return self._grip.angle_from_gap(max(self._gap(p["release_gap_m"]), self._grip.gap_from_angle(self._grip.closed_rad)))
+
     def _handover_gripper(self):
         """Commanded jaw angle of the current handover step, or None to leave the jaw as it is."""
         p, sub = self._program.steps[self._index].params, self._state["sub"]
-        if p["phase"] == "ready" or sub == "gap" or (p["phase"] == "release" and sub == "dwell"):
+        if p["phase"] == "release" and sub in ("gap", "dwell"):
+            return self._release_angle(p)
+        if p["phase"] == "ready" or sub == "gap":
             return self._grip.open_rad
         if sub in ("close", "dwell") and p["phase"] == "take":
             return self._grip.angle_from_gap(max(self._grip.gap_from_angle(self._grip.closed_rad), p["close_gap_m"]))

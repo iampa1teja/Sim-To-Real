@@ -111,7 +111,7 @@ class SkillRegistryTests(unittest.TestCase):
             "hold": ((), {"offset_m": (0.0, 0.0, 0.0), "tol_m": 0.005, "steps": 1}),
             "handover": (("role", "phase"), {"point": "@points.meeting", "standoff_m": 0.06, "tol_m": 0.005,
                                               "dwell_steps": 10, "orientation": "keep", "yaw": "keep",
-                                              "tilt_deg": 0.0, "close_gap_m": 0.0}),
+                                              "tilt_deg": 0.0, "close_gap_m": 0.0, "release_gap_m": "open"}),
         }
         for name, (required, defaults) in expected.items():
             with self.subTest(skill=name):

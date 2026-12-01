@@ -23,23 +23,6 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 TASK = "fx2_handover"
 POLL_S = 5.0
-# The fixture handover is tuned for these home joints (tests/fixtures/scenes/fx_two_arm). scenes/two_arm_table rests the
-# arms in the SO-101 initial pose, where the guard holds the receiver back at the meeting point, so the smoke runs on a
-# copy of that scene with the fixture home (outputs/ is gitignored). --repo_scene_home uses the repo scene unchanged.
-FIXTURE_HOME = "Rotation = 0.0\nPitch = -0.5\nElbow = 0.1\nWrist_Pitch = 1.2\nWrist_Roll = 0.0\nJaw = -0.1"
-
-
-def scene_copy(dst):
-    """``dst/scenes/two_arm_table/scene.toml``: the repo scene with the fixture's home joints."""
-    import re
-    text = (REPO / "scenes/two_arm_table/scene.toml").read_text()
-    block = re.compile(r"(\[scene\.arms\.home_joints\][^\n]*\n)(?:[A-Za-z_]+ = [^\n]*\n)+")
-    if not block.search(text):
-        raise SystemExit("scenes/two_arm_table/scene.toml has no [scene.arms.home_joints] block to replace")
-    folder = dst / "scenes" / "two_arm_table"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "scene.toml").write_text(block.sub(lambda m: m.group(1) + FIXTURE_HOME + "\n", text, count=1))
-    return folder
 
 
 def snapshot(path):
@@ -56,15 +39,13 @@ def main(argv=None):
     parser.add_argument("--config", default=str(REPO / "configs/generate/two_arm_smoke.yaml"))
     parser.add_argument("--dst", default=str(REPO / "outputs/v5_two_arm_smoke"))
     parser.add_argument("--limit_attempts", type=int, default=0)
-    parser.add_argument("--repo_scene_home", action="store_true", help="use scenes/two_arm_table unchanged")
     parser.add_argument("--keep", action="store_true", help="resume an existing dataset instead of starting fresh")
     args = parser.parse_args(argv)
     dst = Path(args.dst)
     if dst.exists() and not args.keep:
         shutil.rmtree(dst)
     root = dst / TASK
-    extra = {} if args.repo_scene_home else {"S2R_SCENE_DIR": str(scene_copy(dst.parent / (dst.name + "_scene")))}
-    env = {**os.environ, "S2R_TASKS_DIR": str(REPO / "tests/fixtures/tasks/two_arm"), **extra,
+    env = {**os.environ, "S2R_TASKS_DIR": str(REPO / "tests/fixtures/tasks/two_arm"),
            "PYTHONPATH": os.pathsep.join([str(REPO / "src"), str(REPO), os.environ.get("PYTHONPATH", "")])}
     command = [sys.executable, "-m", "sim.generate.scripted_generate", "--config_path", args.config,
                "--dst_root", str(dst)]

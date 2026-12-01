@@ -140,7 +140,14 @@ class MultiArmFakeEnv(FakeEnv):
                     tcp = self._tcps[arm]
                     d = tcp[:3, :3].T @ (center-tcp[:3, 3])
                     width = min(dims[:2])
-                    if gap <= width+.004 and _math.hypot(*d[:2]) <= width/2 and abs(d[2]) <= dims[2]/2:
+                    # The jaws may also sit on a long object away from its centre: the TCP just has to be inside its box.
+                    x, y, z, w = state.pose.quat_xyzw
+                    yaw = _math.atan2(2*(w*z + x*y), 1 - 2*(y*y + z*z))
+                    delta = tcp[:3, 3] - center
+                    local = _np.array([_math.cos(yaw)*delta[0] + _math.sin(yaw)*delta[1],
+                                       -_math.sin(yaw)*delta[0] + _math.cos(yaw)*delta[1], delta[2]])
+                    inside = bool(_np.all(_np.abs(local) <= dims/2 + .003))
+                    if gap <= width+.004 and ((_math.hypot(*d[:2]) <= width/2 and abs(d[2]) <= dims[2]/2) or inside):
                         candidates.append((float(_np.linalg.norm(d)), name, float(width)))
                 if candidates:
                     _, name, width = min(candidates)

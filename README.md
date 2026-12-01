@@ -52,7 +52,7 @@ Select with `S2R_ARM`, `S2R_SCENE`, `S2R_TASK` or `--arm/--scene/--task`.
   `min_distance_m`, and lets one arm at a time into a shared zone.
 - **Mirror rule:** `mirror_of = "<id>"` mirrors an arm across the table's x-z plane: y flips, `yaw' = -yaw - 2 *
   forward_bearing`. Other keys are copied; explicit keys win.
-- **Limitation:** the two-arm handover succeeds in the CPU expert but does not yet succeed in Isaac physics.
+- **Two-arm handover:** the fixture `fx2_handover` hands a light bar from the left arm to the right arm, each arm gripping one end from above (`object_offset_m`). In Isaac the smoke `tests/sim/check_two_arm_generate.py` fills its quotas (4 success, 2 failure, 2 recovery; 0 arm-to-arm contacts); about 4 in 10 success-kind attempts are accepted, the rest drop the bar or regress and are rejected. A 2 cm cube cannot be shared by two top-down jaw pairs.
 
 ## Runtimes
 

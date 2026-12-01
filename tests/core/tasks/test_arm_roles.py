@@ -48,7 +48,7 @@ class ArmRoleParsingTests(WithTasksDir):
         self.write(task_toml())
         spec = load_task_spec("fx2_handover")
         self.assertEqual(spec.arm_roles, {"giver": "left", "receiver": "right"})
-        self.assertEqual(spec.raw["start"]["place"]["cube"]["arm"], "@giver")
+        self.assertEqual(spec.raw["start"]["place"]["bar"]["arm"], "@giver")
 
     def test_task_without_roles_has_none(self):
         with temp_env(S2R_TASKS_DIR=FIXTURES_DIR / "tasks" / "basic"):
@@ -70,7 +70,7 @@ class ArmRoleParsingTests(WithTasksDir):
 
     def test_literal_arm_id_and_region_default(self):
         self.write(task_toml(place_arm="right"))
-        self.assertEqual(load_task_spec("fx2_handover").raw["start"]["place"]["cube"]["arm"], "right")
+        self.assertEqual(load_task_spec("fx2_handover").raw["start"]["place"]["bar"]["arm"], "right")
 
     def test_held_arm_must_resolve(self):
         self.write(task_toml().replace('arm = "@giver"\n\n[task.checks.receiver_holding]', 'arm = "@ghost"\n\n[task.checks.receiver_holding]'))
@@ -161,16 +161,17 @@ class ArmPlacementTests(WithTasksDir):
         workspace = load_arm_spec("so101")[0]["workspace"]
         for seed in range(25):
             sample = sample_start(self.spec, np.random.default_rng(seed), scene_config=self.config)
-            xy = to_arm_frame(self.config, "left", sample.objects["cube"].pose.position)[:2]
+            xy = to_arm_frame(self.config, "left", sample.objects["bar"].pose.position)[:2]
             self.assertTrue(in_workspace(xy, workspace), (seed, xy))
 
     def test_other_arm_gets_its_own_workspace(self):
-        self.write(task_toml(place_arm="@receiver"))
+        # no explicit region: the object is sampled in the receiver's own workspace
+        self.write("\n".join(l for l in task_toml(place_arm="@receiver").splitlines() if not l.startswith("region = ")))
         spec = load_task_spec("fx2_handover")
         from core.scenes.frames import to_arm_frame
         sample = sample_start(spec, np.random.default_rng(3), scene_config=self.config)
         from core.arms.spec import load_arm_spec
-        xy = to_arm_frame(self.config, "right", sample.objects["cube"].pose.position)[:2]
+        xy = to_arm_frame(self.config, "right", sample.objects["bar"].pose.position)[:2]
         self.assertTrue(in_workspace(xy, load_arm_spec("so101")[0]["workspace"]))
         np.testing.assert_allclose(arm_base_transforms(self.config)["left"], np.eye(4))
 
@@ -184,7 +185,7 @@ class ArmPlacementTests(WithTasksDir):
         sample = sample_start(self.spec, np.random.default_rng(0), reach_fn=reach)   # scene from S2R_SCENE_DIR
         self.assertTrue(calls and set(calls) == {"left"})
         self.assertGreaterEqual(len(calls), 2)
-        self.assertTrue(sample.objects["cube"].active)
+        self.assertTrue(sample.objects["bar"].active)
 
     def test_placement_with_arm_and_old_reach_signature_for_plain_tasks(self):
         with temp_env(S2R_TASKS_DIR=FIXTURES_DIR / "tasks" / "basic"):
@@ -196,7 +197,7 @@ class ArmPlacementTests(WithTasksDir):
     def test_same_seed_same_start(self):
         a = sample_start(self.spec, np.random.default_rng(5), scene_config=self.config)
         b = sample_start(self.spec, np.random.default_rng(5), scene_config=self.config)
-        self.assertEqual(a.objects["cube"].pose, b.objects["cube"].pose)
+        self.assertEqual(a.objects["bar"].pose, b.objects["bar"].pose)
 
 
 if __name__ == "__main__":

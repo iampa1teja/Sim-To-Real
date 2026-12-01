@@ -127,7 +127,7 @@ class TwoArmScenesTests(unittest.TestCase):
         self.assertEqual(config.table["height_m"], 0.75)
         self.assertEqual(sorted(config.table["size_m"]), [0.8, 1.2])
         self.check_two_arm(config)
-        self.assertEqual(config.arms[0].home_joints["Pitch"], -0.6109)
+        self.assertEqual(config.arms[0].home_joints["Pitch"], -0.5)
         self.assertIn("calibration", config.arms[0].wrist_camera)
         self.assertEqual(list(config.cameras), ["room"])
 

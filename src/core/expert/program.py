@@ -135,7 +135,7 @@ def _validated_params(params, kind, *, task, arm_spec, joint_limits, names, arm_
             _require(_number(value) and -90 <= value <= 90, "tilt_deg must be within +-90")
         elif key == "standoff_m" and kind == "handover":
             _require(_number(value) and value >= 0, "standoff_m must be nonnegative")
-        elif key == "offset_m":
+        elif key in ("offset_m", "object_offset_m"):
             _require(_vector(value, (3,)), "offset_m must be a finite 3-vector")
         elif key in ("tol_m", "tol_rad", "contact_tol_m", "height_m", "clearance_m", "standoff_m", "z_offset_m", "depth_m", "dz_m"):
             _require(_number(value), f"Invalid {key}")
@@ -154,10 +154,10 @@ def _validated_params(params, kind, *, task, arm_spec, joint_limits, names, arm_
         elif key == "max_gap_m":
             _require(params["gap_m"] == "open" and _number(value) and value >= min(gaps),
                      "max_gap_m must cap an open command above the arm's closed gap")
-        elif key in ("gap_m", "close_gap_m"):
+        elif key in ("gap_m", "close_gap_m", "release_gap_m"):
             if isinstance(value, str) and value.startswith("@"):
                 _goal_ref(value, task)
-            elif key == "gap_m" and value in ("open", "closed"):
+            elif (key == "gap_m" and value in ("open", "closed")) or (key == "release_gap_m" and value == "open"):
                 pass
             else:
                 _require(_number(value) and min(gaps) <= value <= max(gaps), "Gap is outside the opening table")
@@ -221,6 +221,11 @@ def parse_program(table, *, task, arm_spec, joint_limits=None) -> ExpertProgram:
             optional = {"max_gap_m"} if skill.name in ("set_gripper", "release") else set()
             if skill.name == "hold":
                 optional.add("target")
+            if skill.name in ("reach", "approach", "grasp", "hold"):
+                # An offset in the target object's own frame (yaw only), e.g. to grasp a bar near one end.
+                optional.add("object_offset_m")
+            if skill.name == "grasp":
+                optional.add("yaw")     # a fixed jaw azimuth instead of the object's own (e.g. across a bar's short side)
             step_keys = {"skill", "name", "stage", "budget", "arm", "after"} | set(skill.required) | skill.defaults.keys() | optional
             _require(not raw.keys() - step_keys, "Unknown skill parameter")
             _require(all(key in raw for key in skill.required), "Missing required skill parameter")

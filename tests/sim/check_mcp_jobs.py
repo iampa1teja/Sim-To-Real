@@ -25,18 +25,12 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
-FIXTURE_HOME = "Rotation = 0.0\nPitch = -0.5\nElbow = 0.1\nWrist_Pitch = 1.2\nWrist_Roll = 0.0\nJaw = -0.1"
 TERMINAL = ("succeeded", "failed", "cancelled")
 
 
 def scene_copy(root: Path) -> None:
-    import re
-
-    text = (REPO / "scenes/two_arm_table/scene.toml").read_text()
-    block = re.compile(r"(\[scene\.arms\.home_joints\][^\n]*\n)(?:[A-Za-z_]+ = [^\n]*\n)+")
-    folder = root / "scenes" / "two_arm_table"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "scene.toml").write_text(block.sub(lambda m: m.group(1) + FIXTURE_HOME + "\n", text, count=1))
+    """A scratch scenes root holding an unmodified copy of the repo scene (the repo scene has the fixture home)."""
+    shutil.copytree(REPO / "scenes/two_arm_table", root / "scenes" / "two_arm_table", dirs_exist_ok=True)
 
 
 def container_processes(container: str) -> list[str]:

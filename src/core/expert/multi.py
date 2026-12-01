@@ -195,6 +195,10 @@ class MultiArmExpert:
         q = np.empty(self._size)
         for rig in self._rigs:
             if not np.array_equal(allowed[rig.id], commanded[rig.id]):
+                # A held arm stops moving but keeps its jaw command: resetting the jaw to the measured angle would
+                # drop the squeeze on a held object (a cube in the jaws falls the frame the guard yields).
+                allowed[rig.id] = np.array(allowed[rig.id], dtype=float)
+                allowed[rig.id][rig.gripper.index] = commanded[rig.id][rig.gripper.index]
                 self._experts[rig.id].withhold(allowed[rig.id])
             q[rig.slice] = allowed[rig.id]
         reentered = [(rig.id, actions[rig.id].resumed_stage) for rig in self._rigs if actions[rig.id].reentered]

@@ -36,9 +36,9 @@ SKILLS = {name: Skill(name, required, defaults, budget) for name, required, defa
     ("hold", (), {"offset_m": (0.0, 0.0, 0.0), "tol_m": 0.005, "steps": 1}, 250),
     # Two-arm handover choreography. role give: phase offer (carry the held object to ``point``) and release (open
     # once the receiver holds it); role receive: phase ready (wait open at ``standoff_m`` from ``point``) and take
-    # (move onto ``point`` and close).
+    # (move onto ``point`` and close). ``release_gap_m`` is how far the giver opens (default: fully).
     ("handover", ("role", "phase"), {"point": "@points.meeting", "standoff_m": 0.06, "tol_m": 0.005,
                                       "dwell_steps": 10, "orientation": "keep", "yaw": "keep", "tilt_deg": 0.0,
-                                      "close_gap_m": 0.0},
+                                      "close_gap_m": 0.0, "release_gap_m": "open"},
      300),
 )}

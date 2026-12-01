@@ -11,8 +11,11 @@ from support.factories import make_pose
 
 TASKS = FIXTURES_DIR / "tasks" / "two_arm"
 SCENE = FIXTURES_DIR / "scenes" / "fx_two_arm"
-MEETING = (-0.15, -0.20, 0.10)
-CUBE = (0.0, -0.2, 0.01)
+MEETING = (-0.095, -0.20, 0.027)        # the giver's TCP at the meeting point
+CUBE = (-0.15, -0.2, 0.01)             # the bar's start centre (long axis along x)
+GIVER_END = (CUBE[0] + 0.05, CUBE[1], 0.01)     # where the giver's jaws sit when it grasps the bar
+RAISED = (CUBE[0], CUBE[1], 0.02)               # the bar lifted off the table
+READY = (CUBE[0] - 0.05, CUBE[1], 0.07)         # above the receiver's end of the bar
 FAR = (0.3, 0.3, 0.3)
 ORDER = ("reach", "grasp", "lift", "at_meeting", "receiver_ready", "handover", "released", "success")
 
@@ -26,12 +29,12 @@ class HandoverBase(unittest.TestCase):
         self.addCleanup(clear_task_cache)
         self.task = load_task("fx2_handover")
         spec = self.task.spec
-        self.ctx = CheckContext(spec.roles, {"cube": make_pose(*CUBE)}, {}, spec.objects, frozenset({"cube"}),
+        self.ctx = CheckContext(spec.roles, {"bar": make_pose(*CUBE)}, {}, spec.objects, frozenset({"bar"}),
                                 spec.arm_roles, spec.points)
 
     def state(self, *, cube=CUBE, left=FAR, right=FAR, hold_left=False, hold_right=False):
         arm_tcp = {"left": make_pose(*left), "right": make_pose(*right)}
-        return StepState({"cube": make_pose(*cube)}, make_pose(*left), 0.02,
+        return StepState({"bar": make_pose(*cube)}, make_pose(*left), 0.02,
                          {"holding@left": hold_left, "holding@right": hold_right},
                          tcp=make_pose(*left), arm_tcp=arm_tcp)
 
@@ -71,8 +74,9 @@ class HandoverGraphTests(HandoverBase):
         from core.tasks.sampling import in_workspace
         workspace = load_arm_spec("so101")[0]["workspace"]
         config = load_scene()
-        for arm in ("left", "right"):
-            xy = np.asarray(to_arm_frame(config, arm, list(MEETING)))[:2]
+        # the giver's TCP is at the meeting point, the receiver's at the other end of the bar, 10 cm further
+        for arm, point in (("left", MEETING), ("right", (MEETING[0] - 0.10, MEETING[1], MEETING[2]))):
+            xy = np.asarray(to_arm_frame(config, arm, list(point)))[:2]
             self.assertTrue(in_workspace(xy, workspace), arm)
 
 
@@ -109,7 +113,7 @@ class HandoverConfigErrorTests(unittest.TestCase):
 
     def test_bad_point_value(self):
         with self.assertRaises(ConfigError):
-            load_spec = self.load(lambda t: t.replace("[-0.15, -0.20, 0.10]", "[1, 2]"))
+            load_spec = self.load(lambda t: t.replace("[-0.095, -0.20, 0.027]", "[1, 2]"))
             del load_spec
 
     def test_stage_without_check(self):
@@ -124,32 +128,32 @@ class HandoverConfigErrorTests(unittest.TestCase):
 class HandoverTrackerTests(HandoverBase):
     def test_parallel_progress_latches_per_arm(self):
         tracker = self.task.make_tracker()
-        progress, _, _ = self.step(tracker, right=MEETING)
+        progress, _, _ = self.step(tracker, right=READY)
         self.assertEqual(tracker.furthest_by_arm, {"left": None, "right": "receiver_ready"})
         self.assertEqual(tracker.furthest_stage, "receiver_ready")
         self.assertEqual(progress.furthest_index, ORDER.index("receiver_ready"))
-        self.step(tracker, right=MEETING, left=CUBE)                     # giver reaches the cube meanwhile
+        self.step(tracker, right=READY, left=GIVER_END)                     # giver reaches the cube meanwhile
         self.assertEqual(tracker.furthest_by_arm, {"left": "reach", "right": "receiver_ready"})
-        self.step(tracker, right=MEETING, left=CUBE, hold_left=True)
+        self.step(tracker, right=READY, left=GIVER_END, hold_left=True)
         self.assertEqual(tracker.furthest_by_arm["left"], "grasp")
-        lifted = (CUBE[0], CUBE[1], 0.05)
-        self.step(tracker, right=MEETING, left=lifted, hold_left=True, cube=lifted)
+        lifted = (GIVER_END[0], GIVER_END[1] - 0.03, 0.02)   # lifted, but not yet at the meeting point
+        self.step(tracker, right=READY, left=lifted, hold_left=True, cube=RAISED)
         self.assertEqual(tracker.furthest_by_arm["left"], "lift")
 
     def test_sync_stage_waits_for_both_prerequisites(self):
         tracker = self.task.make_tracker()
         # the receiver already holds the cube and is ready, but the giver has not brought it to the meeting point
-        _, checks, _ = self.step(tracker, right=MEETING, hold_right=True)
+        _, checks, _ = self.step(tracker, right=READY, hold_right=True)
         self.assertTrue(checks["handover"])
         self.assertNotIn("handover", [s for s, v in tracker.flags().items() if v])
         self.assertEqual(tracker.furthest_by_arm["right"], "receiver_ready")
         # the giver does its pick and arrives
-        self.step(tracker, right=MEETING, left=CUBE, hold_left=True, hold_right=True)
-        lifted = (MEETING[0], MEETING[1], MEETING[2])
-        self.step(tracker, right=MEETING, left=lifted, hold_left=True, cube=lifted)
+        self.step(tracker, right=READY, left=GIVER_END, hold_left=True, hold_right=True)
+        lifted = MEETING
+        self.step(tracker, right=READY, left=lifted, hold_left=True, cube=RAISED)
         self.assertEqual(tracker.furthest_by_arm["left"], "at_meeting")
         self.assertFalse(tracker.flags()["handover"])
-        self.step(tracker, right=MEETING, left=lifted, hold_left=True, hold_right=True, cube=lifted)
+        self.step(tracker, right=READY, left=lifted, hold_left=True, hold_right=True, cube=RAISED)
         self.assertTrue(tracker.flags()["handover"])
         self.assertEqual(tracker.furthest_by_arm["right"], "handover")
         self.assertEqual(tracker.furthest_stage, "handover")
@@ -157,8 +161,8 @@ class HandoverTrackerTests(HandoverBase):
     def test_receiver_not_ready_blocks_handover(self):
         tracker = self.task.make_tracker()
         lifted = MEETING
-        self.step(tracker, left=CUBE, hold_left=True)
-        self.step(tracker, left=lifted, hold_left=True, hold_right=True, cube=lifted)   # right TCP is far away
+        self.step(tracker, left=GIVER_END, hold_left=True)
+        self.step(tracker, left=lifted, hold_left=True, hold_right=True, cube=RAISED)   # right TCP is far away
         flags = tracker.flags()
         self.assertTrue(flags["at_meeting"])
         self.assertFalse(flags["receiver_ready"])
@@ -168,10 +172,10 @@ class HandoverTrackerTests(HandoverBase):
     def test_full_run_succeeds(self):
         tracker = self.task.make_tracker()
         lifted = MEETING
-        script = [dict(right=MEETING), dict(right=MEETING, left=CUBE), dict(right=MEETING, left=CUBE, hold_left=True),
-                  dict(right=MEETING, left=lifted, hold_left=True, cube=lifted),
-                  dict(right=MEETING, left=lifted, hold_left=True, hold_right=True, cube=lifted),
-                  dict(right=MEETING, left=(0.0, 0.0, 0.2), hold_right=True, cube=lifted)]
+        script = [dict(right=READY), dict(right=READY, left=GIVER_END), dict(right=READY, left=GIVER_END, hold_left=True),
+                  dict(right=READY, left=lifted, hold_left=True, cube=RAISED),
+                  dict(right=READY, left=lifted, hold_left=True, hold_right=True, cube=RAISED),
+                  dict(right=READY, left=(0.0, 0.0, 0.2), hold_right=True, cube=RAISED)]
         for kwargs in script:
             _, checks, state = self.step(tracker, **kwargs)
         self.assertEqual(tracker.furthest_stage, "success")
@@ -184,7 +188,7 @@ class HandoverTrackerTests(HandoverBase):
 
     def test_failure_names_arm_and_stage(self):
         tracker = self.task.make_tracker()
-        _, checks, state = self.step(tracker, right=MEETING)              # giver never reaches the cube
+        _, checks, state = self.step(tracker, right=READY)              # giver never reaches the cube
         outcome = self.task.outcome(tracker, checks, state)
         self.assertFalse(outcome.success)
         self.assertEqual((outcome.failure_arm, outcome.failure_stage), ("left", "reach"))
@@ -194,15 +198,15 @@ class HandoverTrackerTests(HandoverBase):
     def test_failure_on_receiver_side(self):
         tracker = self.task.make_tracker()
         lifted = MEETING
-        self.step(tracker, left=CUBE, hold_left=True)
-        _, checks, state = self.step(tracker, left=lifted, hold_left=True, cube=lifted)
+        self.step(tracker, left=GIVER_END, hold_left=True)
+        _, checks, state = self.step(tracker, left=lifted, hold_left=True, cube=RAISED)
         outcome = self.task.outcome(tracker, checks, state)
         self.assertEqual((outcome.failure_arm, outcome.failure_stage), ("right", "receiver_ready"))
         self.assertEqual(outcome.failure_mode, "failed_handover")
 
     def test_rewind_from_stage(self):
         tracker = self.task.make_tracker()
-        self.step(tracker, left=CUBE, hold_left=True)
+        self.step(tracker, left=GIVER_END, hold_left=True)
         tracker.rewind_from("grasp")
         self.assertEqual(tracker.stage_index, ORDER.index("grasp") - 1)
 

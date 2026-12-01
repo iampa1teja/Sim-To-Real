@@ -115,11 +115,63 @@ class HandoverTests(TwoArmBase):
     def test_the_receiver_waits_for_the_giver_to_reach_the_meeting_point(self):
         result, records, env, _ = self.episode(self.spec(3))
         phases = [r.phase for r in records]
-        first_ready = next(i for i, p in enumerate(phases) if "right:handover" in p)
+        first_ready = next(i for i, p in enumerate(phases) if "right:approach" in p)
         first_offer = next(i for i, p in enumerate(phases) if "left:handover" in p)
         self.assertGreater(first_ready, first_offer)
         # the receiver's first 25 handover-free frames are the gated wait: its TCP stays near home meanwhile
         self.assertTrue(result.success)
+
+    def test_the_giver_opens_only_to_release_gap_m(self):
+        from core.arms.gripper import Gripper
+        _, _, env, _ = self.episode(self.spec(2))
+        grip = Gripper.from_arm("so101")
+        gap = self.task.spec.raw["expert"]["steps"][6]["release_gap_m"]
+        final = env.observations[-1].q[:6][grip.index]
+        self.assertAlmostEqual(final, grip.angle_from_gap(gap), places=2)
+        self.assertLess(final, grip.open_rad - 0.5)
+
+    def test_a_held_arm_keeps_its_jaw_command(self):
+        """The guard yields by giving the arm its current joints; the jaw must stay as commanded or the squeeze on a
+        held object is dropped the same frame."""
+        from core.arms.gripper import Gripper
+        spec = self.spec(2)
+        env = make_fake_env(self.task, self.scene)
+        expert = make_expert_factory(self.task, "so101", scene=self.scene)(spec)
+        obs = env.reset(spec)
+        expert.reset(spec, obs)
+        grip = Gripper.from_arm("so101")
+        original = expert.guard.filter
+
+        def hold_right(current, commanded, **kwargs):
+            out = original(current, commanded, **kwargs)
+            out["right"] = np.array(current["right"], dtype=float)
+            return out
+
+        expert.guard.filter = hold_right
+        progress = self.task.progress(obs) if hasattr(self.task, "progress") else None
+        from core.generate.protocols import StageProgress
+        progress = StageProgress(0, -1, -1, {}, None)
+        for _ in range(60):
+            action = expert.act(obs, progress)
+            obs = env.step(action.q_target)
+        right = action.q_target[6:]
+        jaw = right[grip.index]
+        self.assertAlmostEqual(jaw, grip.angle_from_gap(0.05), places=1)   # the set_gripper cap, not the measured jaw
+        self.assertFalse(np.allclose(right[:grip.index], 0))
+
+    def test_object_offset_m_moves_the_grasp_to_one_end_of_the_bar(self):
+        """Each arm's TCP at its grasp sits 4 cm from the bar centre along the bar axis, on opposite sides."""
+        _, records, env, _ = self.episode(self.spec(2))
+        grasp_giver = next(o for o, r in zip(env.observations[1:], records) if r.phase.startswith("left:grasp")
+                           and o.signals.get("holding@left"))
+        bar = np.asarray(grasp_giver.objects["bar"].pose.position)
+        giver = np.asarray(grasp_giver.arm_tcp["left"].position)
+        self.assertAlmostEqual(float(np.linalg.norm((giver - bar)[:2])), 0.05, delta=0.008)
+        both = next(o for o in env.observations if o.signals.get("holding@left") and o.signals.get("holding@right"))
+        bar = np.asarray(both.objects["bar"].pose.position)
+        left, right = (np.asarray(both.arm_tcp[a].position) for a in ("left", "right"))
+        self.assertGreater(left[0] - bar[0], 0.03)
+        self.assertGreater(bar[0] - right[0], 0.03)
 
     def test_each_arm_runs_its_own_step_sequence_concurrently(self):
         _, records, _, _ = self.episode(self.spec(4))
@@ -174,14 +226,27 @@ class ProgramTests(TwoArmBase):
         from core.arms.spec import load_arm_spec
         return parse_program(self.task.spec.raw["expert"], task=self.task, arm_spec=load_arm_spec("so101")[0])
 
+    def test_object_offset_m_is_validated(self):
+        from core.arms.spec import load_arm_spec
+        arm = load_arm_spec("so101")[0]
+
+        def parse(offset):
+            raw = {"steps": [{"skill": "grasp", "target": "@target", "yaw": 1.5, "object_offset_m": offset}]}
+            return parse_program(raw, task=self.task, arm_spec=arm)
+
+        self.assertEqual(tuple(parse([0.04, 0, 0]).steps[0].params["object_offset_m"]), (0.04, 0, 0))
+        for bad in ([0.01, 0], "x", [0, 0, float("nan")]):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                parse(bad)
+
     def test_steps_carry_the_resolved_arm_and_extra_syncs(self):
         steps = self.program().steps
         self.assertEqual({s.arm for s in steps}, {"left", "right"})
         self.assertEqual([s.skill for s in steps if s.arm == "right"],
-                         ["move_joint", "set_gripper", "wait", "handover", "handover", "hold"])
+                         ["move_joint", "set_gripper", "wait", "approach", "grasp", "lift", "hold"])
         wait = next(s for s in steps if s.skill == "wait")
         self.assertEqual(wait.after, ("at_meeting",))
-        self.assertEqual(dict(self.program().points)["meeting"], (-0.15, -0.20, 0.10))
+        self.assertEqual(dict(self.program().points)["meeting"], (-0.095, -0.20, 0.027))
 
     def test_one_arm_steps_default_to_no_arm(self):
         self.assertTrue(all(s.arm is None for s in self._one_arm_program().steps))
@@ -208,6 +273,13 @@ class ProgramTests(TwoArmBase):
             with self.subTest(bad=bad), self.assertRaises(ConfigError):
                 self.parse_with(**bad)
         self.assertEqual(self.parse_with(orientation="side", yaw="radial").steps[0].params["yaw"], "radial")
+
+    def test_release_gap_m_is_validated(self):
+        self.assertEqual(self.parse_with().steps[0].params["release_gap_m"], "open")
+        self.assertEqual(self.parse_with(release_gap_m=0.03).steps[0].params["release_gap_m"], 0.03)
+        for bad in (-1, "closed", 5.0, "wide"):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                self.parse_with(release_gap_m=bad)
 
     def test_hold_with_and_without_target(self):
         from core.arms.spec import load_arm_spec
@@ -325,7 +397,7 @@ class SimultaneousApproachTests(TwoArmBase):
         self.assertLess(float(np.linalg.norm(outside)), 0.06)
         # the owner got to the meeting point
         self.assertLess(float(np.linalg.norm(np.asarray(env.observations[-1].arm_tcp[owner].position)
-                                             - np.asarray((-0.15, -0.20, 0.10)))), 0.01)
+                                             - np.asarray((-0.095, -0.20, 0.027)))), 0.01)
 
 
 if __name__ == "__main__":

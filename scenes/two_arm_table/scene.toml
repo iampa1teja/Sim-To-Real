@@ -12,6 +12,9 @@ description = "Two SO-101 arms on one long edge of an empty table, mirrored pose
 kind = "empty_table"
 env_cfg = "sim.envs.scene_env_cfg:SceneEnvCfg"
 
+# Scripted generation: the default contact impratio (1000) diverges on randomized grasps (as in rpd_meeting_room).
+generation_mjwarp_impratio = 10.0
+
 [scene.table]
 size_m = [0.8, 1.2]             # x (across, the short side), y (the long edge the arms stand on)
 height_m = 0.75                 # tabletop z in the world frame
@@ -33,12 +36,12 @@ mount_correction_m = [0.0, 0.0, 0.0]
 table_z_m = 0.0                 # the base sits on the tabletop
 
 [scene.arms.home_joints]        # arms/so101 [arm.initial_state.joint_positions]
-Rotation = -0.2736
-Pitch = -0.6109
-Elbow = -0.0745
-Wrist_Pitch = 1.5148
-Wrist_Roll = -0.0326036732
-Jaw = -0.1465
+Rotation = 0.0                  # same rest pose as tests/fixtures/scenes/fx_two_arm: the two-arm handover is tuned for it
+Pitch = -0.5
+Elbow = 0.1
+Wrist_Pitch = 1.2
+Wrist_Roll = 0.0
+Jaw = -0.1
 
 # Wrist camera copied from scenes/rpd_meeting_room (pose relative to the gripper link).
 [scene.arms.wrist_camera]

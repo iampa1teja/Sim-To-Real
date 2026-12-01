@@ -4,6 +4,9 @@ name = "fx_two_arm"
 description = "Two-arm test scene."
 kind = "empty_table"
 
+# Scripted generation: the default contact impratio (1000) diverges on randomized grasps (as in rpd_meeting_room).
+generation_mjwarp_impratio = 10.0
+
 [scene.table]
 size_m = [1.0, 0.6]
 height_m = 0.7

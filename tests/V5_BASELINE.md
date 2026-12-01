@@ -37,6 +37,7 @@ Without the two `--ignore` flags, collection stops with 2 errors: `tests/test_co
 | 6 | same | 1427 passed (without tests/mcp), 10 skipped, 0 failed |
 | 8 | same | 1578 passed, 10 skipped, 0 failed |
 | 9 | same, plus tests/policies and tests/test_readme_commands.py | 1610 passed, 10 skipped, 0 failed |
+| 10 (R-10 sim) | same | 1615 passed, 10 skipped, 0 failed |
 
 ## Host hardware note (Nov 30)
 

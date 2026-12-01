@@ -48,7 +48,7 @@ class TwoArmPlacementAcceptance(unittest.TestCase):
             for seed in range(STARTS):
                 start = task.sample_episode_start(np.random.default_rng(seed), reach_fn=reach_fn,
                                                   home_q=tuple(home_q(config)), scene_config=config)
-                cube = start.objects["cube"].pose.position
+                cube = start.objects["bar"].pose.position
                 xy = to_arm_frame(config, "left", cube)[:2]
                 inside += bool(in_workspace(xy, workspace))
                 approach = (cube[0], cube[1], cube[2] + 0.06)
@@ -66,7 +66,7 @@ class TwoArmPlacementAcceptance(unittest.TestCase):
         with temp_env(S2R_SCENE_DIR=SCENE, S2R_TASKS_DIR=TASKS):
             from core.tasks.loader import load_task
             task = load_task("fx2_handover")
-            poses = [task.sample_episode_start(np.random.default_rng(s)).objects["cube"].pose.position
+            poses = [task.sample_episode_start(np.random.default_rng(s)).objects["bar"].pose.position
                      for s in (0, 1, 0)]
             self.assertEqual(poses[0], poses[2])
             self.assertNotEqual(poses[0], poses[1])
