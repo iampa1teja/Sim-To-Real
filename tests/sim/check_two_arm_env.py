@@ -12,6 +12,7 @@ The summary is printed as ``SUMMARY {json}`` and the exit code is 0 only when ev
 """
 
 import argparse
+import math
 import json
 import os
 import subprocess
@@ -28,7 +29,7 @@ HOLD_PINNED_STEPS = 20
 
 def scenario_environment(name):
     if name == "two_arm":
-        return {"S2R_ARM": "so101", "S2R_SCENE": "two_arm_table", "S2R_TASK": "fx2_handover",
+        return {"S2R_ARM": "so101", "S2R_SCENE": "two_arm_table", "S2R_TASK": "fx2_hold_cube",
                 "S2R_TASKS_DIR": str(REPO / "tests/fixtures/tasks/two_arm")}
     return {"S2R_ARM": "so101", "S2R_SCENE": "rpd_meeting_room", "S2R_TASK": "pick_place_cube"}
 
@@ -155,14 +156,26 @@ def run_two_arm(checks, env):
     import isaaclab.utils.math as math_utils
     ee_pos = as_torch(robot.data.body_link_pos_w)[:, ee_id]
     ee_quat = as_torch(robot.data.body_link_quat_w)[:, ee_id]
-    cube = scene["cube"]
+    from core.tasks.loader import load_task
+    held_name = next(iter(load_task().spec.objects))  # the fixture's held object (a bar since the handover redesign)
+    held = load_task().spec.objects[held_name]
+    cube = scene[held_name]
     ids = torch.zeros(1, dtype=torch.long, device=raw.device)
 
     def put_cube_between_jaws():
         pos = as_torch(robot.data.body_link_pos_w)[:, ee_id]
         quat = as_torch(robot.data.body_link_quat_w)[:, ee_id]
-        centre = pos + math_utils.quat_apply(quat, tcp.unsqueeze(0))
-        cube.write_root_pose_to_sim_index(root_pose=torch.cat([centre, quat], dim=-1), env_ids=ids)
+        grip = pos + math_utils.quat_apply(quat, tcp.unsqueeze(0))
+        # Hold the object near one end like the handover: its long axis (local x) along the approach axis,
+        # out past the fingertips, so the jaws close on its 2 cm cross-section.
+        size = [float(v) for v in (held.size or (0.0, 0.0, 0.0))]
+        reach = max(size[0] / 2.0 - 0.02, 0.0)
+        approach = torch.tensor(spec["kinematics"]["approach_axis"], device=raw.device, dtype=torch.float32)
+        along = math_utils.quat_from_angle_axis(torch.tensor([math.pi / 2], device=raw.device),
+                                                torch.tensor([[0.0, 1.0, 0.0]], device=raw.device))
+        obj_quat = math_utils.quat_mul(quat, along)
+        centre = grip + math_utils.quat_apply(quat, (approach * reach).unsqueeze(0))
+        cube.write_root_pose_to_sim_index(root_pose=torch.cat([centre, obj_quat], dim=-1), env_ids=ids)
         cube.write_root_velocity_to_sim_index(root_velocity=centre.new_zeros((1, 6)), env_ids=ids)
         return centre
 
@@ -186,8 +199,10 @@ def run_two_arm(checks, env):
                  signals)
     checks.check("right arm holds: left signals clear", not signals[left.holding_signal] and not signals[left.grasped_signal],
                  signals)
+    held_reach = max(float((held.size or (0.0,))[0]) / 2.0 - 0.02, 0.0)  # object centre sits this far past the grip
     checks.check("cube still near the right gripper",
-                 float((as_torch(cube.data.root_pos_w)[0] - as_torch(robot.data.body_link_pos_w)[0, ee_id]).norm()) < 0.12,
+                 float((as_torch(cube.data.root_pos_w)[0] - as_torch(robot.data.body_link_pos_w)[0, ee_id]).norm())
+                 < 0.12 + held_reach,
                  f"cube z {cube_z:.3f}")
 
 

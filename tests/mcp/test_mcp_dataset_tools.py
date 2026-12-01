@@ -75,6 +75,21 @@ class DatasetToolsTest(JobsCase):
         skipped = ok("dataset_summary", root=str(root), run_audit=False)["audit"]
         self.assertIn(skipped["status"], ("passed", "failed", "skipped"))
 
+    def test_audit_result_is_reported_when_the_dataset_folder_is_read_only(self):
+        # Datasets written by the container's root user are read-only on the host: the audit still runs and its
+        # result is returned; only storing the report is skipped (and said so).
+        root = self.generate(self, ONE_ARM)
+        meta = root / "meta"
+        meta.chmod(0o555)
+        try:
+            audit = ok("dataset_summary", root=str(root))["audit"]
+        finally:
+            meta.chmod(0o755)
+        self.assertEqual(audit["status"], "passed", audit)
+        self.assertTrue(audit["ran"])
+        self.assertIn("report not stored", audit["message"] or "")
+        self.assertFalse((meta / "audit_report.json").exists())
+
     def test_one_arm_dataset_summary_and_listing(self):
         one = self.generate(self, ONE_ARM)
         two = self.generate(self, TWO_ARM)

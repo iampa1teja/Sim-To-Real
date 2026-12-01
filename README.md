@@ -61,6 +61,9 @@ Select with `S2R_ARM`, `S2R_SCENE`, `S2R_TASK` or `--arm/--scene/--task`.
   follower and cameras. Anything importing `isaaclab`, `lerobot`, `warp` runs here.
 - **Sim worker:** a long-running process in the container that the MCP server asks for settle checks and previews
   (`./s2r sim-worker --port 5590`, then `S2R_SIM_WORKER=tcp://127.0.0.1:5590` on the host).
+  Memory: the worker and a sim-backend generation are two Isaac processes; together they peak above 12 GB, so a
+  container created with a 12 GB memory limit OOM-kills the generation (the job then fails with exit code 137).
+  The `compose.yaml` container has no memory limit.
 - **Policy images** `s2r-serve` and `s2r-train`: one uv venv per policy; run on the host or a remote GPU.
 
 ## Commands

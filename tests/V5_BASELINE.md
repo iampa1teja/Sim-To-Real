@@ -38,6 +38,7 @@ Without the two `--ignore` flags, collection stops with 2 errors: `tests/test_co
 | 8 | same | 1578 passed, 10 skipped, 0 failed |
 | 9 | same, plus tests/policies and tests/test_readme_commands.py | 1610 passed, 10 skipped, 0 failed |
 | 10 (R-10 sim) | same | 1615 passed, 10 skipped, 0 failed |
+| final | same | 1617 passed, 10 skipped, 0 failed |
 
 ## Host hardware note (Nov 30)
 
@@ -67,3 +68,19 @@ R-10 two-arm handover, `tests/sim/check_two_arm_generate.py --config configs/gen
 
 Positive control for the contact sensor (`tests/sim/check_arm_contact_sensor.py`): 0 frames at home,
 20 frames / 38 N when the arms are driven into each other.
+
+## Final sim re-verification (Dec 1, on the final tree)
+
+| Check (s2r-sim) | Result |
+|---|---|
+| `tests/sim/check_two_arm_env.py` (R-6, R-7, R-8) | 22 PASS, 0 FAIL |
+| `tests/sim/check_sim_worker.py` (M-3, M-4, M-5) | 28 PASS, 0 FAIL |
+| `tests/sim/check_arm_contact_sensor.py` (R-10 contact control) | 4 PASS, 0 FAIL |
+| `pytest tests/sim -m sim` in the container | 3 passed |
+| `tests/sim/check_mcp_jobs.py` through the MCP tools (M-6, M-7) | dry run job succeeded, 2/2 handovers, 2 videos; cancel 0.89 s, nothing left in the container |
+| sim-backend generation through MCP (M-7), worker stopped | queued/running -> succeeded, 3 episodes, 12 joints, 3 cameras |
+| M-1 live: stdio and Streamable HTTP | 33 tools listed on both; bad input -> schema_error naming `kind` and `bogus`, no traceback; non-loopback host refused (exit 2); one call-log line per call |
+
+The container used here (s2r-stack-modes-worker-5) has a 12 GB memory limit: with the sim worker running
+beside a generation the cgroup OOM-killed the generation once (memory.events oom_kill 1, exit 137). The
+compose.yaml container has no limit; the job error now names this cause.

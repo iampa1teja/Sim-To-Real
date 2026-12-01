@@ -60,8 +60,12 @@ def _generation_sim(job: dict[str, Any]) -> dict[str, Any]:
     proc = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=subprocess.STDOUT, check=False)
     wall = round(time.monotonic() - started, 2)
     if proc.returncode != 0:
-        raise JobError(f"scripted_generate exited with code {proc.returncode} (see the job log)",
-                       {"returncode": proc.returncode})
+        message = f"scripted_generate exited with code {proc.returncode} (see the job log)"
+        if proc.returncode == 137:  # SIGKILL inside the container: almost always its memory limit (OOM kill)
+            message += ("; 137 = killed with SIGKILL, usually the container's out-of-memory killer: check the "
+                        "container's memory limit (docker inspect -f '{{.HostConfig.Memory}}') and whether the "
+                        "sim worker was running beside the generation")
+        raise JobError(message, {"returncode": proc.returncode})
     datasets = {}
     for task, root in (params.get("dataset_roots") or {}).items():
         datasets[task] = {"root": root}

@@ -311,6 +311,16 @@ class SimBackendTest(JobsCase):
         self.assertIn("code 3", job["error"]["message"])
         self.assertTrue(any("boom" in line for line in self.store.logs(job["id"], 20)[0]))
 
+    def test_a_sigkilled_run_names_the_likely_out_of_memory_cause(self):
+        wrapper = self.docker / "docker_oom"
+        wrapper.write_text(f'#!/bin/sh\nif [ "$1" = "exec" ]; then exit 137; fi\nexec {self.docker}/docker "$@"\n')
+        wrapper.chmod(0o755)
+        os.environ["S2R_DOCKER"] = str(wrapper)
+        job = self.wait_state(self.start()["job_id"], ("failed",))
+        self.assertEqual(job["error"]["code"], "job_error")
+        self.assertIn("code 137", job["error"]["message"])
+        self.assertIn("out-of-memory", job["error"]["message"])
+
     def test_a_dataset_outside_the_repo_is_refused_for_the_sim_backend(self):
         os.environ["S2R_DATASETS"] = str(self.datasets)
         self.datasets.mkdir(exist_ok=True)

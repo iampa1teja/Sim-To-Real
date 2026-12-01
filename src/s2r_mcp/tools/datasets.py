@@ -351,12 +351,16 @@ def _audit(root: Path, scene_name: str | None, run: bool) -> AuditOut:
     try:
         with scene_env(folder if folder is not None and (folder / "scene.toml").is_file() else None):
             report = audit_dataset(root)
-        write_audit_report(root, report)
     except Exception as exc:  # noqa: BLE001 - an audit that cannot run is reported, not raised
         return AuditOut(status="error", ran=True, message=f"{type(exc).__name__}: {exc}")
+    message = None
+    try:
+        write_audit_report(root, report)
+    except PermissionError as exc:  # a dataset written by the container's root user is read-only here
+        message = f"audit ran; report not stored (dataset folder is read-only: {exc.filename})"
     failed = [{"name": c["name"], "details": list(c["details"])[:5]} for c in report.checks if not c["passed"]]
     return AuditOut(status="passed" if report.passed else "failed", ran=True, episodes=report.episodes,
-                    failed_checks=failed)
+                    failed_checks=failed, message=message)
 
 
 @tool("dataset_summary", "Summarise one dataset: episodes per kind, failure stages and arms, joint names, cameras, "
