@@ -59,12 +59,13 @@ done
 ## Sim acceptance runs (s2r-sim, run by the lead)
 
 R-10 two-arm handover, `tests/sim/check_two_arm_generate.py --config configs/generate/two_arm_acceptance.yaml`
-(quotas success 10 / failure 2 / recovery 2), two master seeds:
+(quotas success 10 / failure 2 / recovery 2), three master seeds (30 of 35 success-kind attempts accepted overall, 86%):
 
 | master_seed | success-kind attempts accepted | accepted (s/f/r) | physics arm-arm contact frames | audit |
 |---|---|---|---|---|
 | 0 | 10 of 11 (91%) | 10 / 2 / 2 | 0 | passed, 12 joints, 3 videos |
 | 7 | 10 of 13 (77%) | 10 / 2 / 2 | 0 | passed, 12 joints, 3 videos |
+| 42 | 10 of 11 (91%) | 10 / 2 / 2 | 0 | passed, 12 joints, 3 videos |
 
 Positive control for the contact sensor (`tests/sim/check_arm_contact_sensor.py`): 0 frames at home,
 20 frames / 38 N when the arms are driven into each other.
