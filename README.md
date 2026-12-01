@@ -52,7 +52,7 @@ Select with `S2R_ARM`, `S2R_SCENE`, `S2R_TASK` or `--arm/--scene/--task`.
   `min_distance_m`, and lets one arm at a time into a shared zone.
 - **Mirror rule:** `mirror_of = "<id>"` mirrors an arm across the table's x-z plane: y flips, `yaw' = -yaw - 2 *
   forward_bearing`. Other keys are copied; explicit keys win.
-- **Two-arm handover:** the fixture `fx2_handover` hands a light bar from the left arm to the right arm, each arm gripping one end from above (`object_offset_m`). In Isaac the smoke `tests/sim/check_two_arm_generate.py` fills its quotas (4 success, 2 failure, 2 recovery; 0 arm-to-arm contacts); about 4 in 10 success-kind attempts are accepted, the rest drop the bar or regress and are rejected. A 2 cm cube cannot be shared by two top-down jaw pairs.
+- **Two-arm handover:** the fixture `fx2_handover` hands a light 20 cm bar from the left arm to the right arm, each arm gripping one end from above (`object_offset_m`, hands 16 cm apart). Arm-to-arm contact is measured in physics: each arm has a `<id>_contact_arms` sensor filtered to the other arm's bodies (sidecar `arm_contacts`; the guard's sphere model is kept as `arm_overlap_frames`). In Isaac, `tests/sim/check_two_arm_generate.py --config configs/generate/two_arm_acceptance.yaml` (10/2/2 quotas) accepted 10 of 11 success-kind attempts with 0 arm-to-arm contact frames; `tests/sim/check_arm_contact_sensor.py` is the positive control. A 2 cm cube cannot be shared by two top-down jaw pairs.
 
 ## Runtimes
 

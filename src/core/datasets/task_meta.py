@@ -21,7 +21,7 @@ LABEL_FEATURES = {
 }
 
 _TOP_KEYS = set("schema_version episode_index num_frames fps task arm scene reference_frame units angle_units joint_names objects ee_pose instruction roles kind success failure_mode furthest_stage stages stage imitate phases segments perturbation recovery noise attempt fingerprints appearance source generator legacy_v1".split())
-_MULTI_ARM_KEYS = ("arms", "failure_arm", "failure_stage", "furthest_by_arm", "guard", "arm_contacts", "min_arm_distance_m")
+_MULTI_ARM_KEYS = ("arms", "failure_arm", "failure_stage", "furthest_by_arm", "guard", "arm_contacts", "arm_overlap_frames", "min_arm_distance_m")
 _FINGERPRINTS = set("scenario_key spec_fp traj_fp appearance_fp episode_fp".split())
 
 
@@ -158,8 +158,9 @@ def _validate_multi_arm(payload):
         for arm, count in guard["by_arm"].items():
             _string(arm)
             _integer(count, 0)
-    if "arm_contacts" in payload:
-        _integer(payload["arm_contacts"], 0)
+    for key in ("arm_contacts", "arm_overlap_frames"):     # physics contact frames; sphere-model overlap frames
+        if key in payload:
+            _integer(payload[key], 0)
     if "min_arm_distance_m" in payload and payload["min_arm_distance_m"] is not None:
         _number(payload["min_arm_distance_m"])
 

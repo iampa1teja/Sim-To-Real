@@ -103,7 +103,7 @@ class SkillRegistryTests(unittest.TestCase):
             "transport": (("target",), {"height_m": 0.06}),
             "place": (("target",), {"offset_m": (0.0, 0.0, 0.0), "clearance_m": 0.005}),
             "release": ((), {"gap_m": "open", "dwell_steps": 10}),
-            "retreat": ((), {"dz_m": 0.08}),
+            "retreat": ((), {"dz_m": 0.08, "tol_m": 0.005}),
             "push": (("target", "goal"), {"standoff_m": 0.03, "depth_m": 0.0}),
             "touch": (("target",), {"contact_tol_m": 0.004}),
             "sweep": (("joint", "angles"), {"tol_rad": 0.01}),

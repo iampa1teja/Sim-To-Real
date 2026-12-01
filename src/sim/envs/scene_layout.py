@@ -71,6 +71,12 @@ class ArmLayout:
     contact_fixed: str
     holding_signal: str
     grasped_signal: str
+    contact_arms: str = "contact_arms"
+
+    @property
+    def body_paths_expr(self) -> str:
+        """Regex over every link body of this arm (Newton full-matches body labels against it)."""
+        return self.prim_path + "/.*"
 
     @property
     def joint_count(self) -> int:
@@ -178,6 +184,7 @@ def _arm_layout(index: int, instance, multi: bool) -> ArmLayout:
         wrist_prim_path=f"{prim_path}/{links['ee']}/{WRIST_CAMERA}",
         contact_grasp=f"{prefix}contact_grasp", contact_fixed=f"{prefix}contact_fixed",
         holding_signal=f"holding@{instance.id}", grasped_signal=f"grasped@{instance.id}",
+        contact_arms=f"{prefix}contact_arms",
     )
 
 

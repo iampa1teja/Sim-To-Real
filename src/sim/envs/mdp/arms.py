@@ -55,3 +55,19 @@ def contact_signals(env, threshold: float = 0.05) -> dict:
     for arm in (layout.arms if layout is not None else ()):
         signals.update(arm_contact_signals(env, arm, threshold))
     return signals
+
+
+# Arm-to-arm contact: a frame counts when the force between the two arms' link bodies exceeds this [N].
+ARM_CONTACT_FORCE_N = 0.05
+
+
+def arm_arm_contact(env, threshold: float = ARM_CONTACT_FORCE_N):
+    """Per-env bool tensor: some arm presses another arm's link bodies harder than ``threshold`` (physics contact).
+
+    Reads each arm's ``contact_arms`` sensor (its bodies filtered to the other arms' bodies); ``None`` when the
+    scene has a single arm or no such sensors.
+    """
+    layout = scene_layout(env)
+    if layout is None or not layout.multi or any(arm.contact_arms not in env.scene.sensors for arm in layout.arms):
+        return None
+    return torch.stack([_pressed(env, arm.contact_arms, threshold).any(dim=-1) for arm in layout.arms]).any(dim=0)

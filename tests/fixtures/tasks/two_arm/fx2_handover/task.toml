@@ -1,7 +1,7 @@
 # Two-arm fixture (V5 §3a): handover of a light bar. The giver (left) grasps the bar's near end from above, lifts it a
 # few cm in place (the pick region is next to the meeting point); the receiver (right) grasps the far end from above,
 # the giver lets go (a small opening) and retreats, the receiver lifts. A bar rather than a cube so both top-down
-# grippers fit on one object: the ends are picked with ``object_offset_m`` (the object's own frame).
+# grippers fit on one object, 16 cm apart (the hands touch each other in the physics contact sensors at 10 cm): the ends are picked with ``object_offset_m`` (the object's own frame).
 [task]
 name = "fx2_handover"
 instruction = "Hand the bar over from the left arm to the right arm"
@@ -16,7 +16,7 @@ giver = "left"
 receiver = "right"
 
 [task.objects.bar]
-size = [0.14, 0.02, 0.02]
+size = [0.20, 0.02, 0.02]
 mass = 0.004
 
 [task.roles]
@@ -28,7 +28,7 @@ reachable = ["@target"]
 
 [task.start.place.bar]
 arm = "@giver"                  # sampled in the giver's base frame (= scene frame), then moved to the scene frame
-region = { xy_min = [-0.145, -0.205], xy_max = [-0.13, -0.18] }
+region = { xy_min = [-0.17, -0.19], xy_max = [-0.16, -0.17] }
 yaw_deg = [-8.0, 8.0]           # the long axis points toward the receiver
 
 [task.points]
@@ -62,7 +62,7 @@ after = ["released"]
 [task.checks.reach]
 check = "ee_near"
 object = "@target"
-offset_m = [0.05, 0.0, 0.0]     # the giver's end of the bar (yaw stays within a few degrees of 0)
+offset_m = [0.08, 0.0, 0.0]     # the giver's end of the bar (yaw stays within a few degrees of 0)
 arm = "@giver"
 tol_m = 0.03
 
@@ -102,7 +102,7 @@ of = ["giver_holding", "giver_at_meeting"]
 [task.checks.receiver_ready]
 check = "ee_near"
 object = "@target"
-offset_m = [-0.05, 0.0, 0.06]   # above the receiver's end of the bar
+offset_m = [-0.08, 0.0, 0.06]   # above the receiver's end of the bar
 arm = "@receiver"
 tol_m = 0.04
 
@@ -124,22 +124,26 @@ of = ["receiver_holding", "raised"]
 rules = [{ name = "never_reached", unless = ["reach"] }, { name = "missed_grasp", unless = ["grasp"] }, { name = "failed_handover", unless = ["handover"] }, { name = "dropped" }]
 
 # Two-arm handover program (yaw 1.5708: the jaws close across the bar, which lies along the scene x axis).
+# The TCP is the centre of a closed jaw on a 20 mm object; a 50 mm opening spans TCP-10..+40 mm along the closing axis (scene y),
+# so the receiver aims 10 mm off the bar's axis (object_offset_m y): the bar then has ~8 mm of clearance on both sides when the
+# jaws descend over it. (The giver grasps a free bar on the table, which a descending fixed jaw just pushes aside.)
 [task.expert]
 max_steps = 600
 steps = [
   { arm = "@giver", skill = "move_joint", q = "home" },
   { arm = "@giver", skill = "set_gripper", gap_m = "open", max_gap_m = 0.05 },
-  { arm = "@giver", skill = "approach", target = "@target", object_offset_m = [0.05, 0, 0], offset_m = [0, 0, 0.06], yaw = 1.5708, stage = "reach" },
-  { arm = "@giver", skill = "grasp", target = "@target", object_offset_m = [0.05, 0, 0], yaw = 1.5708, z_offset_m = 0.002, dwell_steps = 12, stage = "grasp" },
+  { arm = "@giver", skill = "approach", target = "@target", object_offset_m = [0.08, 0, 0], offset_m = [0, 0, 0.06], yaw = 1.5708, stage = "reach" },
+  { arm = "@giver", skill = "grasp", target = "@target", object_offset_m = [0.08, 0, 0], yaw = 1.5708, z_offset_m = 0.002, dwell_steps = 12, stage = "grasp" },
   { arm = "@giver", skill = "lift", height_m = 0.015, stage = "lift" },
   { arm = "@giver", skill = "handover", role = "give", phase = "offer", stage = "at_meeting" },
+  { arm = "@giver", skill = "wait", steps = 20, after = ["handover"] },   # let the receiver's grip settle before letting go
   { arm = "@giver", skill = "handover", role = "give", phase = "release", release_gap_m = 0.032, stage = "released" },
-  { arm = "@giver", skill = "retreat", dz_m = 0.08 },
+  { arm = "@giver", skill = "retreat", dz_m = 0.08, tol_m = 0.012 },
   { arm = "@receiver", skill = "move_joint", q = "home" },
   { arm = "@receiver", skill = "set_gripper", gap_m = "open", max_gap_m = 0.05 },
   { arm = "@receiver", skill = "wait", steps = 25, after = ["at_meeting"] },
-  { arm = "@receiver", skill = "approach", target = "@target", object_offset_m = [-0.05, 0, 0], offset_m = [0, 0, 0.06], yaw = 1.5708, stage = "receiver_ready" },
-  { arm = "@receiver", skill = "grasp", target = "@target", object_offset_m = [-0.05, 0, 0], yaw = 1.5708, z_offset_m = 0.0, dwell_steps = 30, stage = "handover" },
+  { arm = "@receiver", skill = "approach", target = "@target", object_offset_m = [-0.08, -0.01, 0], offset_m = [0, 0, 0.06], yaw = 1.5708, stage = "receiver_ready" },
+  { arm = "@receiver", skill = "grasp", target = "@target", object_offset_m = [-0.08, -0.01, 0], yaw = 1.5708, z_offset_m = 0.0, dwell_steps = 30, stage = "handover" },
   { arm = "@receiver", skill = "lift", height_m = 0.02 },
   { arm = "@receiver", skill = "hold", steps = 3, stage = "success" },
 ]

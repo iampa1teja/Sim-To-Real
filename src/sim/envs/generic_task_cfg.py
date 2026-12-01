@@ -25,6 +25,23 @@ def _layout(cfg):
     return layout
 
 
+def add_arm_contact_sensors(cfg, layout=None):
+    """One sensor per arm of a multi-arm scene: all of its link bodies against all link bodies of the other arms.
+
+    ``force_matrix_w`` then holds only arm-to-arm forces (see ``mdp.arms.arm_arm_contact``). A one-arm scene gets none.
+    """
+    from isaaclab.sensors import ContactSensorCfg
+    layout = layout or _layout(cfg)
+    if not layout.multi:
+        return
+    for arm in layout.arms:
+        others = [other.body_paths_expr for other in layout.arms if other.id != arm.id]
+        setattr(cfg.scene, arm.contact_arms, ContactSensorCfg(prim_path=arm.body_paths_expr, update_period=0.,
+                                                              history_length=1, debug_vis=False,
+                                                              filter_prim_paths_expr=others))
+        getattr(cfg.scene, arm.entity).spawn.activate_contact_sensors = True
+
+
 def _apply_njmax(cfg, task):
     njmax = task.spec.raw.get("physics", {}).get("njmax")
     if njmax is not None:
@@ -40,6 +57,7 @@ def _apply(cfg, task, assets):
     from sim.scene.contact_materials import (GRASP_FRICTION, GRASP_ROLLING_FRICTION,
                                              contact_material, contact_properties)
     layout = _layout(cfg)
+    add_arm_contact_sensors(cfg, layout)
     movable = []
     physical_assets = {asset: (task.spec.objects[name], size)
                        for name, variants in assets.items() for asset, size in variants.items()}

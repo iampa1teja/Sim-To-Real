@@ -21,11 +21,10 @@ Joint names and arm facts come from `arm.toml`, never from code. Pure numpy.
     others are held at the boundary.
   - During a handover the hand-to-hand pairs are ignored and zone locks are not enforced.
 
-Two-arm handover in Isaac: a cube cannot be shared by two top-down jaw pairs (the jaw of the giver is in the receiver's
-way, and a cube gripped by one pair creeps out toward the fingertips at about 1 mm per 10 frames). The fixture
-`fx2_handover` therefore hands over a light bar: each arm grasps one end from above (`object_offset_m` on
-`approach`/`grasp`/`reach`/`hold`: an offset in the target's own yaw frame; `yaw` on `grasp` fixes the jaw azimuth), the
-giver lets go with `release_gap_m` (a small opening) and retreats. Sim findings that shaped it: a held arm keeps its
-jaw command when the guard yields; the bar stays low (it pivots about one end when carried high); the receiver's
-grasp needs about 30 dwell steps before the giver may leave.
+Two-arm handover in Isaac: a 2 cm cube cannot be shared by two top-down jaw pairs, and a cube gripped by one pair
+creeps out toward the fingertips. The fixture `fx2_handover` hands over a light 20 cm bar: each arm grasps one end
+from above (`object_offset_m`, an offset in the target's own yaw frame; hands 16 cm apart, so the grippers never touch),
+the giver waits 20 steps after the receiver holds, opens only to `release_gap_m` and retreats (`retreat` takes `tol_m`).
+A yielding arm keeps its jaw command. Arm-to-arm contact is measured by physics contact sensors
+(`<id>_contact_arms`, filtered to the other arm); the guard's sphere model only predicts it.
 Tests: `tests/core/expert/`.

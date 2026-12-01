@@ -125,7 +125,7 @@ class HandoverTests(TwoArmBase):
         from core.arms.gripper import Gripper
         _, _, env, _ = self.episode(self.spec(2))
         grip = Gripper.from_arm("so101")
-        gap = self.task.spec.raw["expert"]["steps"][6]["release_gap_m"]
+        gap = next(step["release_gap_m"] for step in self.task.spec.raw["expert"]["steps"] if "release_gap_m" in step)
         final = env.observations[-1].q[:6][grip.index]
         self.assertAlmostEqual(final, grip.angle_from_gap(gap), places=2)
         self.assertLess(final, grip.open_rad - 0.5)
@@ -160,13 +160,13 @@ class HandoverTests(TwoArmBase):
         self.assertFalse(np.allclose(right[:grip.index], 0))
 
     def test_object_offset_m_moves_the_grasp_to_one_end_of_the_bar(self):
-        """Each arm's TCP at its grasp sits 4 cm from the bar centre along the bar axis, on opposite sides."""
+        """Each arm's TCP at its grasp sits 8 cm from the bar centre along the bar axis, on opposite sides."""
         _, records, env, _ = self.episode(self.spec(2))
         grasp_giver = next(o for o, r in zip(env.observations[1:], records) if r.phase.startswith("left:grasp")
                            and o.signals.get("holding@left"))
         bar = np.asarray(grasp_giver.objects["bar"].pose.position)
         giver = np.asarray(grasp_giver.arm_tcp["left"].position)
-        self.assertAlmostEqual(float(np.linalg.norm((giver - bar)[:2])), 0.05, delta=0.008)
+        self.assertAlmostEqual(float(np.linalg.norm((giver - bar)[:2])), 0.08, delta=0.008)
         both = next(o for o in env.observations if o.signals.get("holding@left") and o.signals.get("holding@right"))
         bar = np.asarray(both.objects["bar"].pose.position)
         left, right = (np.asarray(both.arm_tcp[a].position) for a in ("left", "right"))
@@ -244,8 +244,10 @@ class ProgramTests(TwoArmBase):
         self.assertEqual({s.arm for s in steps}, {"left", "right"})
         self.assertEqual([s.skill for s in steps if s.arm == "right"],
                          ["move_joint", "set_gripper", "wait", "approach", "grasp", "lift", "hold"])
-        wait = next(s for s in steps if s.skill == "wait")
+        wait = next(s for s in steps if s.skill == "wait" and s.arm == "right")
         self.assertEqual(wait.after, ("at_meeting",))
+        giver_wait = next(s for s in steps if s.skill == "wait" and s.arm == "left")     # the receiver's grip settles first
+        self.assertEqual(giver_wait.after, ("handover",))
         self.assertEqual(dict(self.program().points)["meeting"], (-0.095, -0.20, 0.027))
 
     def test_one_arm_steps_default_to_no_arm(self):

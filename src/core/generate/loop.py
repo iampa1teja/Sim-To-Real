@@ -244,6 +244,8 @@ def _scene_extras(tracker, outcome, expert, env):
             extras["min_arm_distance_m"] = float(env_info["min_arm_distance_m"])
         if "arm_contacts" in env_info:
             extras["arm_contacts"] = int(env_info["arm_contacts"])
+        if "arm_overlap_frames" in env_info:
+            extras["arm_overlap_frames"] = int(env_info["arm_overlap_frames"])
     return extras
 
 

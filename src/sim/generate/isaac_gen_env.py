@@ -255,13 +255,16 @@ class IsaacSceneGenEnv(IsaacGenEnv):
     link): each arm's ``ee_frame_state`` is moved there with the arm's base transform. Signals are the per-arm
     ``holding@<id>`` / ``grasped@<id>`` of the jaw contact sensors plus ``holding`` / ``grasped`` for any arm.
 
-    Arm-to-arm contact is the sphere model of the task's guard evaluated on the simulated joint positions every
-    frame (the tool-side hand pairs are excluded: a handover brings the hands together on purpose).
-    ``info["arm_contacts"]`` counts the frames with an overlap, ``info["min_arm_distance_m"]`` is the smallest
+    Arm-to-arm contact comes in two measures. ``info["arm_contacts_physics"]`` counts the frames where the
+    physics reports a force above ``arm_contact_force_n`` between any link bodies of two different arms (the
+    ``contact_arms`` sensors of ``generic_task_cfg.add_arm_contact_sensors``); ``info["arm_contacts"]`` is the
+    same number (it is what the sidecar's ``arm_contacts`` records). ``info["arm_overlap_frames"]`` counts the
+    frames where the task guard's sphere model overlaps on the simulated joint positions (tool-side hand pairs
+    excluded: a handover brings the hands together on purpose), ``info["min_arm_distance_m"]`` is the smallest
     sphere gap since reset.
     """
 
-    def __init__(self, env, task, *, scene, mapping, cameras, palette_rgb):
+    def __init__(self, env, task, *, scene, mapping, cameras, palette_rgb, arm_contact_force_n=None):
         from core.arms.gripper import Gripper
         from core.arms.kinematics import KinematicChain
         from core.expert.guard import ArmGeometry, hand_links_of
@@ -296,6 +299,8 @@ class IsaacSceneGenEnv(IsaacGenEnv):
         self._geometry = {io.layout.id: ArmGeometry(io.layout.id, io.chain, radius_m=radius,
                                                     hand_links=hand_links_of(_load_arm_spec(io.layout.type)[0]))
                           for io in self._arms}
+        from sim.envs.mdp.arms import ARM_CONTACT_FORCE_N
+        self._arm_contact_force_n = ARM_CONTACT_FORCE_N if arm_contact_force_n is None else float(arm_contact_force_n)
         self._frame = 0
         self.info = {}
 
@@ -340,15 +345,17 @@ class IsaacSceneGenEnv(IsaacGenEnv):
     def reset(self, spec):
         if spec.held_object is not None:
             raise _EnvError("A held object at the start is not supported with several arms")
-        self._arm_contacts, self._min_gap, self._contact_frame = 0, float("inf"), -1
-        self.info = dict(arm_contacts=0, min_arm_distance_m=float("inf"), arm_distance_m=float("inf"))
+        self._arm_overlaps, self._arm_physics, self._min_gap = 0, 0, float("inf")
+        self._contact_frame = self._physics_frame = -1
+        self.info = dict(arm_contacts=0, arm_contacts_physics=0, arm_overlap_frames=0,
+                         min_arm_distance_m=float("inf"), arm_distance_m=float("inf"))
         return super().reset(spec)
 
     def observe(self):
         from core.expert.guard import min_arm_clearance
         from core.generate.multi_env import SceneObs
         from core.scenes.frames import from_arm_frame
-        from sim.envs.mdp.arms import contact_signals
+        from sim.envs.mdp.arms import arm_arm_contact, contact_signals
         from sim.envs.mdp.objects import object_poses_in_base
         from sim.envs.mdp.resets import as_torch
         observations = self._raw.observation_manager.compute()
@@ -380,8 +387,14 @@ class IsaacSceneGenEnv(IsaacGenEnv):
         distance = min_arm_clearance(self._geometry, q_by_arm, ignore_hands=True)[0]
         self._min_gap = min(self._min_gap, distance)
         if distance <= 0.0 and self._contact_frame != self._frame:
-            self._arm_contacts += 1
+            self._arm_overlaps += 1
             self._contact_frame = self._frame
-        self.info = dict(arm_contacts=self._arm_contacts, min_arm_distance_m=float(self._min_gap),
+        # frame 0 is the reset observation: no physics step ran at the new pose, the sensors still hold the last step
+        touching = arm_arm_contact(self._raw, self._arm_contact_force_n) if self._frame > 0 else None
+        if touching is not None and bool(touching.reshape(-1)[0].item()) and self._physics_frame != self._frame:
+            self._arm_physics += 1
+            self._physics_frame = self._frame
+        self.info = dict(arm_contacts=self._arm_physics, arm_contacts_physics=self._arm_physics,
+                         arm_overlap_frames=self._arm_overlaps, min_arm_distance_m=float(self._min_gap),
                          arm_distance_m=float(distance))
         return SceneObs(self._frame, q, ees[first.layout.id], tcps[first.layout.id], gap, objects, signals, tcps)

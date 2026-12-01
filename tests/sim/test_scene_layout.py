@@ -76,6 +76,8 @@ class TwoArmLayoutTests(unittest.TestCase):
                          ("right_joint_pos_obs", "right_joint_pos_rel", "right_ee_frame_state"))
         self.assertEqual((left.contact_grasp, left.contact_fixed), ("left_contact_grasp", "left_contact_fixed"))
         self.assertEqual(right.contact_name("moving", "cube"), "right_contact_moving_cube")
+        self.assertEqual((left.contact_arms, right.contact_arms), ("left_contact_arms", "right_contact_arms"))
+        self.assertEqual(right.body_paths_expr, "{ENV_REGEX_NS}/right_Robot/.*")
         self.assertEqual(right.prefixed_joint_names[0], "right_Rotation")
         self.assertEqual(right.event_name("reset_robot_position"), "right_reset_robot_position")
         self.assertEqual(layout.signal_names,

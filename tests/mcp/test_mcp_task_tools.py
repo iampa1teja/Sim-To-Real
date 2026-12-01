@@ -48,7 +48,7 @@ class ListAndGetTest(JobsCase):
         self.assertEqual(task["arm_roles"], {"giver": "left", "receiver": "right"})
         self.assertEqual(task["roles"], {"target": "bar"})
         self.assertEqual(list(task["objects"]), ["bar"])
-        self.assertEqual(task["objects"]["bar"]["size_m"], [0.14, 0.02, 0.02])
+        self.assertEqual(task["objects"]["bar"]["size_m"], [0.2, 0.02, 0.02])
         self.assertEqual(task["points"], {"meeting": [-0.095, -0.2, 0.027]})
         graph = task["stage_graph"]
         self.assertEqual(graph["order"], ["reach", "grasp", "lift", "at_meeting", "receiver_ready", "handover",
@@ -63,7 +63,7 @@ class ListAndGetTest(JobsCase):
         self.assertIn("handover", task["checks"])
         self.assertEqual(task["checks"]["reach"]["check"], "ee_near")
         steps = task["expert"]["steps"]
-        self.assertEqual(len(steps), 15)
+        self.assertEqual(len(steps), 16)
         self.assertEqual(steps[2]["skill"], "approach")
         self.assertEqual(task["expert"]["max_steps"], 600)
         self.assertEqual([r["name"] for r in task["failure_rules"]],

@@ -62,7 +62,7 @@ class SidecarTests(TwoArmBase):
 
     def test_a_one_arm_sidecar_needs_none_of_the_new_keys(self):
         plain = {k: v for k, v in self.success.items() if k not in
-                 ("arms", "failure_arm", "failure_stage", "furthest_by_arm", "guard", "arm_contacts", "min_arm_distance_m")}
+                 ("arms", "failure_arm", "failure_stage", "furthest_by_arm", "guard", "arm_contacts", "arm_overlap_frames", "min_arm_distance_m")}
         validate_sidecar(plain)
 
     def test_bad_values_are_schema_errors(self):
@@ -82,6 +82,7 @@ class SidecarTests(TwoArmBase):
             "guard negative": dict(guard={"interventions": -1, "by_arm": {}}),
             "contacts negative": dict(arm_contacts=-1),
             "contacts float": dict(arm_contacts=0.5),
+            "overlap negative": dict(arm_overlap_frames=-1),
             "distance string": dict(min_arm_distance_m="near"),
         }
         for name, change in bad.items():
@@ -89,7 +90,7 @@ class SidecarTests(TwoArmBase):
                 validate_sidecar(self.broken(self.success, **change))
 
     def test_arm_contacts_and_distance_are_accepted(self):
-        validate_sidecar(self.broken(self.success, arm_contacts=0, min_arm_distance_m=0.03))
+        validate_sidecar(self.broken(self.success, arm_contacts=0, arm_overlap_frames=2, min_arm_distance_m=0.03))
         validate_sidecar(self.broken(self.success, min_arm_distance_m=None))
 
     def test_failure_sidecar_round_trips(self):

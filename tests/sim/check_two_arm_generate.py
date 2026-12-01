@@ -5,7 +5,7 @@
 Runs ``scripted_generate`` on configs/generate/two_arm_smoke.yaml (scenes/two_arm_table, task fixture fx2_handover from
 tests/fixtures/tasks/two_arm) as a subprocess while polling ``meta/generation_progress.json``, then audits the dataset
 and reports: accepted counts per kind, the success rate of the success kind (accepted / executed attempts), the
-12 joint and 3 video checks, arm-to-arm contacts (the sum of ``arm_contacts`` over the sidecars, must be 0), the
+12 joint and 3 video checks, arm-to-arm contacts (the sum of ``arm_contacts``, the physics frames, over the sidecars, must be 0; ``arm_overlap_frames`` is the sphere model), the
 progress snapshots seen mid-run and the wall time. The summary is printed as ``SUMMARY {json}``; exit code 0 only
 when the audit passed, the dataset has 12 joints and 3 videos and there were no arm-to-arm contacts.
 """
@@ -91,12 +91,13 @@ def main(argv=None):
         for sc in sidecars:
             accepted[sc["kind"]] = accepted.get(sc["kind"], 0) + 1
         contacts = sum(sc.get("arm_contacts", 0) for sc in sidecars)
+        overlaps = sum(sc.get("arm_overlap_frames", 0) for sc in sidecars)
         result.update(
             audit_passed=report.passed, audit_failed_checks=[c for c in report.checks if not c["passed"]],
             episodes=len(sidecars), accepted_by_kind=accepted,
             success_rate=round(sum(l.status is AttemptStatus.ACCEPTED for l in success_lines) / max(1, len(success_lines)), 3),
             success_attempts=len(success_lines), joint_names=names, joints=len(names), videos=videos,
-            video_streams=sum(1 for n in videos.values() if n > 0), arm_contacts=contacts,
+            video_streams=sum(1 for n in videos.values() if n > 0), arm_contacts=contacts, arm_contacts_physics=contacts, arm_overlap_frames=overlaps,
             min_arm_distance_m=min((sc["min_arm_distance_m"] for sc in sidecars if "min_arm_distance_m" in sc), default=None),
             failure_labels=[(sc["failure_mode"], sc["failure_arm"], sc["failure_stage"]) for sc in sidecars if sc["kind"] == "failure"],
             guard_interventions=sum(sc["guard"]["interventions"] for sc in sidecars if "guard" in sc),
